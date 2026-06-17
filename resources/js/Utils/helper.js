@@ -1,7 +1,9 @@
 import logo from "../Assets/logo-web.svg";
+import upi from "../Assets/logo-upi.svg";
 
 export const Images = {
     logo,
+    upi,
 };
 
 export const ICONS = {

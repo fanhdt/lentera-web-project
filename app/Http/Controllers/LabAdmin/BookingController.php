@@ -48,6 +48,8 @@ class BookingController extends Controller
 
         $this->bookingService->approve($booking, auth()->user());
 
+
+
         return back()->with('success', 'Booking berhasil disetujui.');
     }
 
@@ -59,5 +61,28 @@ class BookingController extends Controller
         $this->bookingService->reject($booking, auth()->user(), $request->validated('reason'));
 
         return back()->with('success', 'Booking berhasil ditolak.');
+    }
+
+    public function updateStatus(Request $request, Lab $lab, Booking $booking)
+    {
+        // Pastikan admin berhak di lab ini dan booking milik lab ini
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        abort_if($booking->lab_id !== $lab->id, 404);
+
+        $request->validate([
+            'status' => 'required|in:approved,rejected,active,completed',
+            'notes'  => 'nullable|string'
+        ]);
+
+        $booking->status = $request->status;
+
+        // Simpan catatan (notes) jika admin mengisinya saat pengembalian
+        if ($request->filled('notes')) {
+            $booking->notes = $request->notes;
+        }
+
+        $booking->save();
+
+        return back()->with('success', 'Status peminjaman berhasil diperbarui.');
     }
 }

@@ -6,15 +6,18 @@ namespace App\Http\Controllers;
 
 use App\Models\Booking;
 use App\Models\Lab;
+use App\Models\Payment;
 use App\Models\ServiceOrder;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
+use Inertia\Response;
 
 class DashboardController extends Controller
 {
-    public function index()
+    public function index(): Response
     {
         $user = Auth::user();
 
@@ -22,126 +25,253 @@ class DashboardController extends Controller
             'stats'          => $this->getStats($user),
             'recentActivity' => $this->getRecentActivity($user),
             'quickActions'   => $this->getQuickActions($user),
+            'schedules'      => $this->getSchedules($user),
+            'chart'          => $this->getChart($user),
+            'progress'       => $this->getProgress($user),
             'ctaLink'        => $this->getCtaLink($user),
             'ctaLabel'       => $this->getCtaLabel($user),
+            'roleLabel'      => $this->getRoleLabel($user),
         ]);
     }
 
-    // ─── Icons (SVG path strings untuk DashboardStatsCard) ────────────────────
+    // ─── Role label untuk hero banner ────────────────────────────────────────
 
-    private function icons(): array
+    private function getRoleLabel(User $user): string
     {
-        return [
-            'calendar' => '<path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/>',
-            'order'    => '<path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/>',
-            'users'    => '<path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/>',
-            'lab'      => '<path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>',
-            'clock'    => '<path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/>',
-        ];
+        if ($user->isSuperAdmin()) return 'Super Admin';
+        if ($user->isLabAdmin())   return 'Lab Admin';
+        return 'Pengguna';
     }
 
-    // ─── Stats ────────────────────────────────────────────────────────────────
+    // ─── Stats per role ───────────────────────────────────────────────────────
 
     private function getStats(User $user): array
     {
-        $icon = $this->icons();
+        $now = Carbon::now();
 
-        // ── Super Admin: ringkasan seluruh sistem ──
-        if ($user->isSuperAdmin()) {
-            return [
-                [
-                    'label' => 'Total Lab',
-                    'value' => Lab::count(),
-                    'trend' => null,
-                    'icon'  => $icon['lab'],
-                ],
-                [
-                    'label' => 'Total Pengguna',
-                    'value' => User::count(),
-                    'trend' => null,
-                    'icon'  => $icon['users'],
-                ],
-                [
-                    'label' => 'Booking Aktif',
-                    // pending + approved = masih "hidup"
-                    'value' => Booking::whereIn('status', ['pending', 'approved'])->count(),
-                    'trend' => null,
-                    'icon'  => $icon['calendar'],
-                ],
-                [
-                    'label' => 'Order Bulan Ini',
-                    'value' => ServiceOrder::whereMonth('created_at', now()->month)
-                                           ->whereYear('created_at', now()->year)
-                                           ->count(),
-                    'trend' => null,
-                    'icon'  => $icon['order'],
-                ],
-            ];
-        }
-
-        // ── Lab Admin: data terbatas pada lab yang dia kelola ──
-        // Relasi: lab_user pivot dengan kolom role = 'lab_admin'
+        // ── Lab Admin ──────────────────────────────────────────────
         if ($user->isLabAdmin()) {
             $labIds = $user->adminLabs()->pluck('labs.id');
 
+            $totalBooking = Booking::whereIn('lab_id', $labIds)->count();
+            $active       = Booking::whereIn('lab_id', $labIds)
+                ->whereIn('status', ['approved'])->count();
+            $pending      = ServiceOrder::whereIn('lab_id', $labIds)
+                ->where('status', 'pending')->count();
+            $completed    = ServiceOrder::whereIn('lab_id', $labIds)
+                ->where('status', 'completed')->count();
+
+            // Pemasukan bulan ini
+            $incomeMonth  = (float) Payment::where('status', 'paid')
+                ->whereMonth('paid_at', $now->month)
+                ->whereYear('paid_at', $now->year)
+                ->whereHas('serviceOrder', fn($q) =>
+                    $q->whereIn('lab_id', $labIds)
+                )
+                ->sum('amount');
+
+            // Pemasukan bulan lalu (untuk tren)
+            $incomePrev   = (float) Payment::where('status', 'paid')
+                ->whereMonth('paid_at', $now->copy()->subMonth()->month)
+                ->whereYear('paid_at', $now->copy()->subMonth()->year)
+                ->whereHas('serviceOrder', fn($q) =>
+                    $q->whereIn('lab_id', $labIds)
+                )
+                ->sum('amount');
+
+            $incomeGrowth = $incomePrev > 0
+                ? round(($incomeMonth - $incomePrev) / $incomePrev * 100)
+                : null;
+
             return [
-                [
-                    'label' => 'Booking Hari Ini',
-                    'value' => Booking::whereIn('lab_id', $labIds)
-                                      ->whereDate('date', today())
-                                      ->count(),
-                    'trend' => null,
-                    'icon'  => $icon['calendar'],
-                ],
-                [
-                    'label' => 'Order Pending',
-                    'value' => ServiceOrder::whereIn('lab_id', $labIds)
-                                           ->where('status', 'pending')
-                                           ->count(),
-                    'trend' => null,
-                    'icon'  => $icon['clock'],
-                ],
-                [
-                    'label' => 'Anggota Lab',
-                    'value' => DB::table('lab_user')
-                                 ->whereIn('lab_id', $labIds)
-                                 ->distinct('user_id')
-                                 ->count('user_id'),
-                    'trend' => null,
-                    'icon'  => $icon['users'],
-                ],
-                [
-                    'label' => 'Lab Dikelola',
-                    'value' => $labIds->count(),
-                    'trend' => null,
-                    'icon'  => $icon['lab'],
-                ],
+                'totalBooking' => $totalBooking,
+                'active'       => $active,
+                'pending'      => $pending,
+                'completed'    => $completed,
+                'incomeMonth'  => $incomeMonth,
+                'incomeGrowth' => $incomeGrowth,
+                'labCount'     => $labIds->count(),
+                'memberCount'  => DB::table('lab_user')
+                    ->whereIn('lab_id', $labIds)
+                    ->distinct('user_id')
+                    ->count('user_id'),
             ];
         }
 
-        // ── User biasa: data milik sendiri ──
+        // ── User biasa ──────────────────────────────────────────────
+        $totalBooking = Booking::where('user_id', $user->id)->count();
+        $activeOrder  = ServiceOrder::where('user_id', $user->id)
+            ->whereNotIn('status', ['completed', 'cancelled'])
+            ->count();
+        $completed    = ServiceOrder::where('user_id', $user->id)
+            ->where('status', 'completed')
+            ->count();
+        $pending      = Booking::where('user_id', $user->id)
+            ->where('status', 'pending')
+            ->count();
+
         return [
-            [
-                'label' => 'Booking Saya',
-                'value' => Booking::where('user_id', $user->id)->count(),
-                'trend' => null,
-                'icon'  => $icon['calendar'],
-            ],
-            [
-                'label' => 'Order Aktif',
-                // order yang belum selesai / belum dibatalkan
-                'value' => ServiceOrder::where('user_id', $user->id)
-                                       ->whereNotIn('status', ['completed', 'cancelled'])
-                                       ->count(),
-                'trend' => null,
-                'icon'  => $icon['order'],
-            ],
-            [
-                'label' => 'Lab Tersedia',
-                'value' => Lab::where('is_active', true)->count(),
-                'trend' => null,
-                'icon'  => $icon['lab'],
-            ],
+            'totalBooking' => $totalBooking,
+            'active'       => $activeOrder,
+            'pending'      => $pending,
+            'completed'    => $completed,
+            'incomeMonth'  => null,
+            'incomeGrowth' => null,
+            'labCount'     => Lab::where('is_active', true)->count(),
+            'memberCount'  => null,
+        ];
+    }
+
+    // ─── Chart 6 bulan ────────────────────────────────────────────────────────
+
+    private function getChart(User $user): array
+    {
+        $now    = Carbon::now();
+        $months = collect(range(0, 5))
+            ->map(fn($i) => $now->copy()->subMonths(5 - $i));
+
+        $labels = $months
+            ->map(fn($m) => $m->locale('id')->isoFormat('MMM'))
+            ->values()
+            ->toArray();
+
+        // Lab Admin: booking masuk ke lab-nya per bulan
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+
+            $bookingData = $months->map(fn($m) =>
+                Booking::whereIn('lab_id', $labIds)
+                    ->whereMonth('created_at', $m->month)
+                    ->whereYear('created_at', $m->year)
+                    ->count()
+            )->values()->toArray();
+
+            $incomeData = $months->map(fn($m) =>
+                (float) Payment::where('status', 'paid')
+                    ->whereMonth('paid_at', $m->month)
+                    ->whereYear('paid_at', $m->year)
+                    ->whereHas('serviceOrder', fn($q) =>
+                        $q->whereIn('lab_id', $labIds)
+                    )
+                    ->sum('amount')
+            )->values()->toArray();
+
+            return [
+                'labels'  => $labels,
+                'data'    => $bookingData,      // primary line (existing prop)
+                'income'  => $incomeData,        // secondary line
+            ];
+        }
+
+        // User biasa: booking milik sendiri per bulan
+        $bookingData = $months->map(fn($m) =>
+            Booking::where('user_id', $user->id)
+                ->whereMonth('created_at', $m->month)
+                ->whereYear('created_at', $m->year)
+                ->count()
+        )->values()->toArray();
+
+        $orderData = $months->map(fn($m) =>
+            ServiceOrder::where('user_id', $user->id)
+                ->whereMonth('created_at', $m->month)
+                ->whereYear('created_at', $m->year)
+                ->count()
+        )->values()->toArray();
+
+        return [
+            'labels' => $labels,
+            'data'   => $bookingData,
+            'income' => $orderData,    // untuk user: dipakai sebagai "order" line
+        ];
+    }
+
+    // ─── Schedules / jadwal terdekat ─────────────────────────────────────────
+
+    private function getSchedules(User $user): array
+    {
+        // Lab Admin: booking di lab-nya yang upcoming
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+
+            return Booking::whereIn('lab_id', $labIds)
+                ->whereIn('status', ['pending', 'approved'])
+                ->where('date', '>=', today())
+                ->orderBy('date')
+                ->orderBy('start_time')
+                ->take(6)
+                ->get()
+                ->map(fn($b) => [
+                    'title'  => $b->title ?? ('Booking ' . $b->code),
+                    'date'   => Carbon::parse($b->date)->locale('id')->isoFormat('D MMM'),
+                    'time'   => Carbon::parse($b->start_time)->format('H:i')
+                        . ' – ' . Carbon::parse($b->end_time)->format('H:i'),
+                    'status' => $b->status,
+                    'lab'    => $b->lab?->name ?? '—',
+                ])
+                ->toArray();
+        }
+
+        // User biasa: booking milik sendiri yang upcoming
+        return Booking::where('user_id', $user->id)
+            ->whereIn('status', ['pending', 'approved'])
+            ->where('date', '>=', today())
+            ->orderBy('date')
+            ->take(5)
+            ->get()
+            ->map(fn($b) => [
+                'title'  => $b->title ?? ('Booking ' . $b->code),
+                'date'   => Carbon::parse($b->date)->locale('id')->isoFormat('D MMM'),
+                'time'   => Carbon::parse($b->start_time)->format('H:i')
+                    . ' – ' . Carbon::parse($b->end_time)->format('H:i'),
+                'status' => $b->status,
+                'lab'    => $b->lab?->name ?? '—',
+            ])
+            ->toArray();
+    }
+
+    // ─── Progress (persentase per status) ────────────────────────────────────
+
+    private function getProgress(User $user): array
+    {
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+            $total  = max(ServiceOrder::whereIn('lab_id', $labIds)->count(), 1);
+
+            return [
+                'completionPct' => round(
+                    ServiceOrder::whereIn('lab_id', $labIds)
+                        ->where('status', 'completed')->count() / $total * 100
+                ),
+                'activePct'  => round(
+                    ServiceOrder::whereIn('lab_id', $labIds)
+                        ->where('status', 'processing')->count() / $total * 100
+                ),
+                'pendingPct' => round(
+                    ServiceOrder::whereIn('lab_id', $labIds)
+                        ->where('status', 'pending')->count() / $total * 100
+                ),
+            ];
+        }
+
+        $total = max(
+            Booking::where('user_id', $user->id)->count() +
+            ServiceOrder::where('user_id', $user->id)->count(),
+            1
+        );
+
+        $completed = Booking::where('user_id', $user->id)->where('status', 'completed')->count()
+            + ServiceOrder::where('user_id', $user->id)->where('status', 'completed')->count();
+
+        $active = Booking::where('user_id', $user->id)->where('status', 'approved')->count()
+            + ServiceOrder::where('user_id', $user->id)->where('status', 'processing')->count();
+
+        $pending = Booking::where('user_id', $user->id)->where('status', 'pending')->count()
+            + ServiceOrder::where('user_id', $user->id)->where('status', 'pending')->count();
+
+        return [
+            'completionPct' => round($completed / $total * 100),
+            'activePct'     => round($active    / $total * 100),
+            'pendingPct'    => round($pending   / $total * 100),
         ];
     }
 
@@ -151,69 +281,59 @@ class DashboardController extends Controller
     {
         $activities = collect();
 
-        // ── Booking terbaru ──
-        $bookingQuery = Booking::query()->latest('updated_at')->take(3);
+        $bookingQuery = Booking::query()->with('lab')->latest('updated_at')->take(4);
+        $orderQuery   = ServiceOrder::query()->with('lab')->latest('updated_at')->take(4);
 
         if ($user->isLabAdmin()) {
             $labIds = $user->adminLabs()->pluck('labs.id');
             $bookingQuery->whereIn('lab_id', $labIds);
-        } elseif ($user->isUser()) {
-            $bookingQuery->where('user_id', $user->id);
-        }
-        // super_admin: tanpa filter (semua booking)
-
-        $statusLabel = [
-            'approved'  => ['text' => 'disetujui',              'type' => 'success'],
-            'rejected'  => ['text' => 'ditolak',                'type' => 'warn'],
-            'cancelled' => ['text' => 'dibatalkan',             'type' => 'warn'],
-            'pending'   => ['text' => 'menunggu persetujuan',   'type' => 'info'],
-        ];
-
-        $bookingQuery->get()->each(function ($booking) use (&$activities, $statusLabel) {
-            $info = $statusLabel[$booking->status] ?? ['text' => $booking->status, 'type' => 'info'];
-            $activities->push([
-                'text'      => "Booking {$booking->code} {$info['text']}",
-                'time'      => $booking->updated_at->diffForHumans(),
-                'type'      => $info['type'],
-                'sortedAt'  => $booking->updated_at->timestamp,
-            ]);
-        });
-
-        // ── ServiceOrder terbaru ──
-        $orderQuery = ServiceOrder::query()->latest('updated_at')->take(3);
-
-        if ($user->isLabAdmin()) {
-            $labIds = $user->adminLabs()->pluck('labs.id');
             $orderQuery->whereIn('lab_id', $labIds);
         } elseif ($user->isUser()) {
+            $bookingQuery->where('user_id', $user->id);
             $orderQuery->where('user_id', $user->id);
         }
-        // super_admin: tanpa filter (semua order)
 
-        $orderLabel = [
-            'pending'    => ['text' => 'menunggu pembayaran', 'type' => 'info'],
-            'paid'       => ['text' => 'sudah dibayar',       'type' => 'info'],
-            'processing' => ['text' => 'sedang diproses',     'type' => 'info'],
-            'completed'  => ['text' => 'selesai',             'type' => 'success'],
-            'cancelled'  => ['text' => 'dibatalkan',          'type' => 'warn'],
+        $bookingStatusMap = [
+            'approved'  => ['label' => 'Disetujui',  'status' => 'approved'],
+            'rejected'  => ['label' => 'Ditolak',    'status' => 'rejected'],
+            'cancelled' => ['label' => 'Dibatalkan', 'status' => 'cancel'],
+            'pending'   => ['label' => 'Menunggu',   'status' => 'pending'],
+            'completed' => ['label' => 'Selesai',    'status' => 'success'],
         ];
 
-        $orderQuery->get()->each(function ($order) use (&$activities, $orderLabel) {
-            $info = $orderLabel[$order->status] ?? ['text' => $order->status, 'type' => 'info'];
+        $bookingQuery->get()->each(function ($b) use (&$activities, $bookingStatusMap) {
+            $map = $bookingStatusMap[$b->status] ?? ['label' => $b->status, 'status' => 'info'];
             $activities->push([
-                'text'     => "Order {$order->order_number} {$info['text']}",
-                'time'     => $order->updated_at->diffForHumans(),
-                'type'     => $info['type'],
-                'sortedAt' => $order->updated_at->timestamp,
+                'text'     => 'Booking ' . ($b->code ?? '#' . $b->id) . ' — ' . ($b->lab?->name ?? ''),
+                'time'     => $b->updated_at->diffForHumans(),
+                'status'   => $map['status'],
+                'sortedAt' => $b->updated_at->timestamp,
             ]);
         });
 
-        // Gabung, urutkan terbaru, ambil 5, buang key sortedAt sebelum dikirim ke frontend
+        $orderStatusMap = [
+            'pending'    => ['label' => 'Menunggu',  'status' => 'pending'],
+            'paid'       => ['label' => 'Dibayar',   'status' => 'approved'],
+            'processing' => ['label' => 'Diproses',  'status' => 'active'],
+            'completed'  => ['label' => 'Selesai',   'status' => 'success'],
+            'cancelled'  => ['label' => 'Dibatalkan','status' => 'cancel'],
+        ];
+
+        $orderQuery->get()->each(function ($o) use (&$activities, $orderStatusMap) {
+            $map = $orderStatusMap[$o->status] ?? ['label' => $o->status, 'status' => 'info'];
+            $activities->push([
+                'text'     => 'Order ' . ($o->order_number ?? '#' . $o->id) . ' — ' . ($o->lab?->name ?? ''),
+                'time'     => $o->updated_at->diffForHumans(),
+                'status'   => $map['status'],
+                'sortedAt' => $o->updated_at->timestamp,
+            ]);
+        });
+
         return $activities
             ->sortByDesc('sortedAt')
-            ->take(5)
+            ->take(6)
             ->values()
-            ->map(fn ($a) => ['text' => $a['text'], 'time' => $a['time'], 'type' => $a['type']])
+            ->map(fn($a) => collect($a)->except('sortedAt')->toArray())
             ->toArray();
     }
 
@@ -221,43 +341,33 @@ class DashboardController extends Controller
 
     private function getQuickActions(User $user): array
     {
-        if ($user->isSuperAdmin()) {
-            return [
-                ['label' => 'Kelola Lab',      'desc' => 'Tambah & edit lab',       'href' => '/super-admin/labs',      'emoji' => '🏛️'],
-                ['label' => 'Manajemen User',  'desc' => 'Atur role & status user',  'href' => '/super-admin/users',     'emoji' => '👥'],
-                ['label' => 'Dashboard Admin', 'desc' => 'Lihat ringkasan sistem',   'href' => '/super-admin/dashboard', 'emoji' => '📊'],
-            ];
-        }
-
         if ($user->isLabAdmin()) {
             return [
-                ['label' => 'Kelola Booking', 'desc' => 'Approve / tolak booking', 'href' => '/admin/bookings', 'emoji' => '📅'],
-                ['label' => 'Order Masuk',    'desc' => 'Proses order layanan',    'href' => '/admin/orders',   'emoji' => '📋'],
-                ['label' => 'Anggota Lab',    'desc' => 'Kelola anggota lab',      'href' => '/admin/members',  'emoji' => '👤'],
+                ['label' => 'Kelola Booking', 'desc' => 'Approve / tolak booking', 'href' => '/admin/bookings', 'icon' => 'calendar'],
+                ['label' => 'Order Masuk',    'desc' => 'Proses order layanan',    'href' => '/admin/orders',   'icon' => 'clipboard'],
+                ['label' => 'Anggota Lab',    'desc' => 'Kelola anggota lab',      'href' => '/admin/members',  'icon' => 'users'],
             ];
         }
 
         return [
-            ['label' => 'Booking Lab',  'desc' => 'Buat booking baru',        'href' => '/booking',     'emoji' => '📅'],
-            ['label' => 'Jelajahi Lab', 'desc' => 'Temukan lab & layanan',    'href' => '/labs',        'emoji' => '🔬'],
-            ['label' => 'Order Saya',   'desc' => 'Lihat status order',       'href' => '/orders/my',   'emoji' => '📦'],
-            ['label' => 'Booking Saya', 'desc' => 'Riwayat & status booking', 'href' => '/my-bookings', 'emoji' => '📌'],
+            ['label' => 'Booking Lab',  'desc' => 'Buat booking baru',        'href' => '/booking',     'icon' => 'calendar-plus'],
+            ['label' => 'Jelajahi Lab', 'desc' => 'Temukan lab & layanan',    'href' => '/labs',        'icon' => 'search'],
+            ['label' => 'Order Saya',   'desc' => 'Lihat status order',       'href' => '/orders/my',   'icon' => 'package'],
+            ['label' => 'Booking Saya', 'desc' => 'Riwayat & status booking', 'href' => '/my-bookings', 'icon' => 'bookmark'],
         ];
     }
 
-    // ─── CTA hero button ──────────────────────────────────────────────────────
+    // ─── CTA ─────────────────────────────────────────────────────────────────
 
     private function getCtaLink(User $user): string
     {
-        if ($user->isSuperAdmin()) return '/super-admin/dashboard';
-        if ($user->isLabAdmin())   return '/admin/orders';
+        if ($user->isLabAdmin()) return '/admin/orders';
         return '/booking';
     }
 
     private function getCtaLabel(User $user): string
     {
-        if ($user->isSuperAdmin()) return 'Lihat Dashboard';
-        if ($user->isLabAdmin())   return 'Lihat Order';
+        if ($user->isLabAdmin()) return 'Lihat Semua Order';
         return 'Booking Sekarang';
     }
 }

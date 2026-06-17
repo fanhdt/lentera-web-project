@@ -5,11 +5,11 @@ import AppSearch from "@/Components/Common/AppSearch.vue";
 import AppPagination from "@/Components/Common/AppPagination.vue";
 import AppButton from "@/Components/Common/AppButton.vue";
 import { useCart } from "@/Composables/useCart";
-import { router } from "@inertiajs/vue3";
+import { router, Link } from "@inertiajs/vue3";
 
 const props = defineProps({
     lab: Object,
-    services: Object, // paginated { data, links, meta }
+    services: Object,
     filters: Object,
 });
 
@@ -19,13 +19,13 @@ const {
     totalPrice,
     addItem,
     removeItem,
-    updateDays,
-    toOrderPayload,
+    updateQuantity,
+    toCartPayload,
 } = useCart();
+
 const notes = ref("");
 const loading = ref(false);
 
-// ─── Split layanan by tipe ────────────────────────────────────────────────────
 const rentalServices = computed(() =>
     props.services.data.filter((s) => s.type === "sewa"),
 );
@@ -33,13 +33,6 @@ const serviceServices = computed(() =>
     props.services.data.filter((s) => s.type === "jasa"),
 );
 
-// ─── Days input (sewa) ────────────────────────────────────────────────────────
-const daysInput = ref({});
-function getDays(id) {
-    return daysInput.value[id] ?? 1;
-}
-
-// ─── Cart helpers ─────────────────────────────────────────────────────────────
 function isInCart(id) {
     return items.value.some((i) => i.service.id === id);
 }
@@ -47,16 +40,22 @@ function getCartItem(id) {
     return items.value.find((i) => i.service.id === id);
 }
 
-function handleAdd(service) {
-    addItem(service, getDays(service.id));
-}
-
-// ─── Format helpers ───────────────────────────────────────────────────────────
 const IMAGE_FALLBACK =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200' viewBox='0 0 400 200'%3E%3Crect width='400' height='200' fill='%23F3F4F6'/%3E%3Cpath d='M160 120l40-50 30 36 20-24 40 38H160z' fill='%23D1D5DB'/%3E%3Ccircle cx='240' cy='85' r='16' fill='%23D1D5DB'/%3E%3C/svg%3E";
 
+/**
+ * BUG FIX: sebelumnya pakai `service.image_url` yang tidak ada di model.
+ * Kolom di DB adalah `image` (path mentah, cth: "services/abc.jpg").
+ * Accessor yang benar adalah `image_url_formatted` yang sudah ada di $appends
+ * dan menghasilkan URL lengkap via Storage::url().
+ */
 function imgSrc(service) {
-    return service.image_url ?? IMAGE_FALLBACK;
+    // 1. Coba accessor utama (sudah di $appends model)
+    if (service.image_url_formatted) return service.image_url_formatted;
+    // 2. Fallback: jika path mentah ada, tambahkan prefix /storage/
+    if (service.image) return `/storage/${service.image}`;
+    // 3. Fallback terakhir: placeholder SVG
+    return IMAGE_FALLBACK;
 }
 
 function fmtPrice(service) {
@@ -72,45 +71,59 @@ function fmtPrice(service) {
         : "Custom";
 }
 
-function fmtCartSubtotal(item) {
-    if (item.service.type === "sewa") {
-        return (
-            "Rp " +
-            (
-                Number(item.service.price_per_day || 0) *
-                (item.days ?? 1) *
-                item.quantity
-            ).toLocaleString("id-ID")
-        );
-    }
-    return (
-        "Rp " +
-        (Number(item.service.price || 0) * item.quantity).toLocaleString(
-            "id-ID",
-        )
-    );
-}
-
-// ─── Submit order ─────────────────────────────────────────────────────────────
-function submitOrder() {
+function goToCheckout() {
     loading.value = true;
     router.post(
         route("labs.orders.store", props.lab.id),
-        toOrderPayload(notes.value),
+        { items: toCartPayload(), notes: notes.value },
         { onFinish: () => (loading.value = false) },
     );
 }
 </script>
 
+<
 <template>
     <AppLayout :title="`Layanan — ${lab.name}`">
+        <!-- Header dengan tombol keranjang -->
         <div class="max-w-6xl mx-auto py-8 px-4 space-y-12">
-            <!-- ── Header ─────────────────────────────────────────────────── -->
-            <div>
-                <h1 class="text-2xl font-bold text-gray-900">{{ lab.name }}</h1>
-                <p class="text-gray-500 mt-1">
-                    Pilih layanan yang ingin dipesan
-                </p>
+            <div class="flex items-center justify-between">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-900">
+                        {{ lab.name }}
+                    </h1>
+                    <p class="text-gray-500 mt-1">
+                        Pilih layanan yang ingin dipesan
+                    </p>
+                </div>
+
+                <!-- Tombol keranjang -->
+                <Link
+                    :href="route('cart.index')"
+                    class="relative p-2 bg-white border rounded-lg hover:shadow-md transition flex items-center gap-2"
+                >
+                    <svg
+                        class="w-5 h-5 text-gray-700"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                    >
+                        <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="1.75"
+                            d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"
+                        />
+                    </svg>
+                    <span class="text-sm font-medium text-gray-700"
+                        >Keranjang</span
+                    >
+                    <span
+                        v-if="totalItems > 0"
+                        class="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center"
+                    >
+                        {{ totalItems }}
+                    </span>
+                </Link>
             </div>
 
             <!-- ── Search ─────────────────────────────────────────────────── -->
@@ -120,9 +133,7 @@ function submitOrder() {
                 route-name="labs.services.index"
             />
 
-            <!-- ══════════════════════════════════════════════════════════════
-                 SECTION: SEWA
-            ══════════════════════════════════════════════════════════════ -->
+            <!-- ══ SECTION: SEWA ═══════════════════════════════════════════ -->
             <section v-if="rentalServices.length > 0">
                 <div class="flex items-center gap-3 mb-5">
                     <div
@@ -184,7 +195,6 @@ function submitOrder() {
                             </div>
                         </div>
 
-                        <!-- Konten -->
                         <div class="p-4 flex flex-col flex-1">
                             <h3 class="font-semibold text-gray-900">
                                 {{ service.name }}
@@ -205,90 +215,80 @@ function submitOrder() {
                                 </p>
                             </div>
 
-                            <!-- Input hari + tombol (belum di keranjang) -->
-                            <div
-                                v-if="!isInCart(service.id)"
-                                class="mt-3 flex items-center gap-2"
-                            >
-                                <div
-                                    class="flex items-center border border-gray-200 rounded-lg overflow-hidden flex-1"
-                                >
-                                    <span
-                                        class="px-2.5 text-xs text-gray-400 bg-gray-50 border-r border-gray-200 py-2 whitespace-nowrap"
-                                        >Hari</span
-                                    >
-                                    <input
-                                        v-model.number="daysInput[service.id]"
-                                        type="number"
-                                        min="1"
-                                        placeholder="1"
-                                        class="flex-1 px-2 py-2 text-sm text-center focus:outline-none w-0"
-                                    />
-                                </div>
+                            <!-- Tombol tambah/kurang -->
+                            <div v-if="!isInCart(service.id)" class="mt-3">
                                 <AppButton
                                     variant="primary"
                                     size="sm"
-                                    class="shrink-0"
+                                    class="w-full"
                                     :disabled="service.stock === 0"
-                                    @click="handleAdd(service)"
+                                    @click="addItem(service)"
                                 >
-                                    Tambah
+                                    + Tambah ke Keranjang
                                 </AppButton>
                             </div>
 
-                            <!-- Sudah di keranjang — bisa edit hari -->
-                            <div v-else class="mt-3 space-y-2">
-                                <div class="flex items-center gap-2">
-                                    <div
-                                        class="flex items-center border border-blue-200 rounded-lg overflow-hidden flex-1"
-                                    >
-                                        <span
-                                            class="px-2.5 text-xs text-blue-400 bg-blue-50 border-r border-blue-200 py-2 whitespace-nowrap"
-                                            >Hari</span
-                                        >
-                                        <input
-                                            :value="
-                                                getCartItem(service.id)?.days ??
-                                                1
-                                            "
-                                            type="number"
-                                            min="1"
-                                            class="flex-1 px-2 py-2 text-sm text-center focus:outline-none w-0"
-                                            @change="
-                                                updateDays(
-                                                    service.id,
-                                                    Number($event.target.value),
-                                                )
-                                            "
-                                        />
-                                    </div>
-                                    <button
-                                        class="text-xs text-red-500 hover:text-red-700 font-medium px-2 py-2"
-                                        @click="removeItem(service.id)"
-                                    >
-                                        Hapus
-                                    </button>
-                                </div>
-                                <div
-                                    class="text-xs text-blue-600 font-medium text-right"
+                            <div
+                                v-else
+                                class="mt-3 flex items-center justify-between bg-blue-50 rounded-xl px-3 py-2"
+                            >
+                                <button
+                                    class="w-7 h-7 flex items-center justify-center rounded-lg bg-white border border-blue-200 text-blue-600 font-bold hover:bg-blue-100 transition text-lg leading-none"
+                                    @click="
+                                        updateQuantity(
+                                            service.id,
+                                            getCartItem(service.id).quantity -
+                                                1,
+                                        )
+                                    "
                                 >
-                                    = Rp
-                                    {{
-                                        (
-                                            Number(service.price_per_day || 0) *
-                                            (getCartItem(service.id)?.days ?? 1)
-                                        ).toLocaleString("id-ID")
-                                    }}
-                                </div>
+                                    −
+                                </button>
+                                <span
+                                    class="text-sm font-semibold text-blue-700 min-w-[2rem] text-center"
+                                >
+                                    {{ getCartItem(service.id)?.quantity ?? 1 }}
+                                </span>
+                                <button
+                                    class="w-7 h-7 flex items-center justify-center rounded-lg bg-white border border-blue-200 text-blue-600 font-bold hover:bg-blue-100 transition text-lg leading-none"
+                                    :disabled="
+                                        service.stock !== null &&
+                                        (getCartItem(service.id)?.quantity ??
+                                            0) >= service.stock
+                                    "
+                                    :class="{
+                                        'opacity-50 cursor-not-allowed':
+                                            service.stock !== null &&
+                                            (getCartItem(service.id)
+                                                ?.quantity ?? 0) >=
+                                                service.stock,
+                                    }"
+                                    @click="
+                                        (getCartItem(service.id)?.quantity ??
+                                            0) < (service.stock ?? Infinity)
+                                            ? updateQuantity(
+                                                  service.id,
+                                                  getCartItem(service.id)
+                                                      .quantity + 1,
+                                              )
+                                            : null
+                                    "
+                                >
+                                    +
+                                </button>
+                                <button
+                                    class="text-xs text-red-500 hover:text-red-700 font-medium ml-3"
+                                    @click="removeItem(service.id)"
+                                >
+                                    Hapus
+                                </button>
                             </div>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <!-- ══════════════════════════════════════════════════════════════
-                 SECTION: JASA
-            ══════════════════════════════════════════════════════════════ -->
+            <!-- ══ SECTION: JASA ═══════════════════════════════════════════ -->
             <section v-if="serviceServices.length > 0">
                 <div class="flex items-center gap-3 mb-5">
                     <div
@@ -333,7 +333,6 @@ function submitOrder() {
                                 class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 @error="$event.target.src = IMAGE_FALLBACK"
                             />
-                            <!-- Badge eksternal -->
                             <div
                                 v-if="service.external_link"
                                 class="absolute top-3 left-3 flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-teal-500/90 text-white"
@@ -355,7 +354,6 @@ function submitOrder() {
                             </div>
                         </div>
 
-                        <!-- Konten -->
                         <div class="p-4 flex flex-col flex-1">
                             <h3 class="font-semibold text-gray-900">
                                 {{ service.name }}
@@ -376,9 +374,8 @@ function submitOrder() {
                                 </p>
                             </div>
 
-                            <!-- CTA -->
                             <div class="mt-3">
-                                <!-- Eksternal: buka link -->
+                                <!-- Link eksternal -->
                                 <a
                                     v-if="service.external_link"
                                     :href="service.external_link"
@@ -402,40 +399,44 @@ function submitOrder() {
                                     Kunjungi Layanan
                                 </a>
 
-                                <!-- Internal: keranjang -->
-                                <template v-else>
-                                    <AppButton
-                                        v-if="!isInCart(service.id)"
-                                        variant="primary"
-                                        size="sm"
-                                        class="w-full"
-                                        @click="handleAdd(service)"
+                                <!-- Link ke detail -->
+                                <Link
+                                    v-else
+                                    :href="
+                                        route('labs.services.show', [
+                                            lab.id,
+                                            service.id,
+                                        ])
+                                    "
+                                    class="flex items-center justify-center gap-2 w-full py-2 px-4 rounded-xl text-sm font-semibold bg-amber-500 text-white hover:bg-amber-600 transition"
+                                >
+                                    <svg
+                                        class="w-4 h-4"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                        viewBox="0 0 24 24"
                                     >
-                                        + Tambah ke Keranjang
-                                    </AppButton>
-                                    <div
-                                        v-else
-                                        class="flex items-center justify-between bg-amber-50 rounded-xl px-3 py-2.5"
-                                    >
-                                        <span
-                                            class="text-sm text-amber-700 font-medium"
-                                            >✓ Ditambahkan</span
-                                        >
-                                        <button
-                                            class="text-xs text-red-500 hover:text-red-700 font-medium"
-                                            @click="removeItem(service.id)"
-                                        >
-                                            Hapus
-                                        </button>
-                                    </div>
-                                </template>
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                                        />
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                                        />
+                                    </svg>
+                                    Lihat Detail
+                                </Link>
                             </div>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <!-- ── Empty state ────────────────────────────────────────────── -->
+            <!-- ── Empty state ─────────────────────────────────────────────── -->
             <div
                 v-if="services.data.length === 0"
                 class="text-center py-20 text-gray-400"
@@ -464,9 +465,7 @@ function submitOrder() {
             />
         </div>
 
-        <!-- ══════════════════════════════════════════════════════════════════
-             KERANJANG FLOATING
-        ══════════════════════════════════════════════════════════════════ -->
+        <!-- ── Keranjang Floating (hanya sewa) ──────────────────────────────── -->
         <Transition
             enter-active-class="transition-all duration-300 ease-out"
             enter-from-class="opacity-0 translate-y-4"
@@ -481,11 +480,11 @@ function submitOrder() {
                 style="width: 300px"
             >
                 <div class="flex items-center justify-between mb-3">
-                    <p class="font-semibold text-gray-900">Keranjang</p>
+                    <p class="font-semibold text-gray-900">Keranjang Sewa</p>
                     <span
                         class="text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600"
                     >
-                        {{ totalItems }} layanan
+                        {{ totalItems }} item
                     </span>
                 </div>
 
@@ -493,51 +492,45 @@ function submitOrder() {
                     <div
                         v-for="item in items"
                         :key="item.service.id"
-                        class="flex justify-between items-start text-sm"
+                        class="flex justify-between items-center text-sm"
                     >
                         <div class="flex-1 min-w-0 mr-2">
                             <p class="truncate text-gray-700 font-medium">
                                 {{ item.service.name }}
                             </p>
                             <p class="text-xs text-gray-400">
-                                <template v-if="item.service.type === 'sewa'"
-                                    >{{ item.days ?? 1 }} hari</template
-                                >
-                                <template v-else
-                                    >× {{ item.quantity }}</template
-                                >
+                                × {{ item.quantity }} unit
                             </p>
                         </div>
-                        <span class="shrink-0 text-gray-700 text-xs">{{
-                            fmtCartSubtotal(item)
-                        }}</span>
+                        <span class="shrink-0 text-xs text-gray-400 italic">
+                            {{
+                                "Rp " +
+                                Number(
+                                    item.service.price_per_day || 0,
+                                ).toLocaleString("id-ID")
+                            }}/hari
+                        </span>
                     </div>
                 </div>
 
-                <div
-                    class="border-t border-gray-100 mt-3 pt-3 flex justify-between font-semibold text-gray-900"
-                >
-                    <span>Total</span>
-                    <span
-                        >Rp
-                        {{ Number(totalPrice).toLocaleString("id-ID") }}</span
-                    >
-                </div>
+                <p class="text-xs text-blue-500 mt-2 mb-1">
+                    💡 Jumlah hari diatur saat checkout
+                </p>
 
                 <textarea
                     v-model="notes"
                     placeholder="Catatan untuk lab (opsional)"
                     rows="2"
-                    class="w-full mt-3 text-sm border border-gray-200 rounded-xl p-2.5 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    class="w-full mt-1 text-sm border border-gray-200 rounded-xl p-2.5 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-400"
                 />
 
                 <AppButton
                     variant="primary"
                     class="w-full mt-3"
                     :loading="loading"
-                    @click="submitOrder"
+                    @click="goToCheckout"
                 >
-                    Buat Order
+                    Lanjut ke Checkout →
                 </AppButton>
             </div>
         </Transition>

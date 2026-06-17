@@ -1,6 +1,7 @@
 <!-- resources/js/Pages/Auth/Login.vue -->
 <script setup>
-import { useForm, Link } from "@inertiajs/vue3";
+import { useForm, Link, router } from "@inertiajs/vue3";
+import { onMounted, onUnmounted, ref } from "vue";
 import AuthLayout from "@/Layouts/AuthLayout.vue";
 import AppInput from "@/Components/Common/AppInput.vue";
 import AppButton from "@/Components/Common/AppButton.vue";
@@ -16,6 +17,116 @@ function submit() {
         onFinish: () => form.reset("password"),
     });
 }
+
+// ── RFID ────────────────────────────────────────────────────────────────────
+// BUG FIX: Alih-alih memakai hidden input + @blur refocus (yang terus merebut
+// fokus dari input form), kita pakai keydown listener global yang mendeteksi
+// input RFID berdasarkan kecepatan ketik (< 50ms antar karakter = RFID reader).
+const rfidBuffer = ref("");
+let rfidTimer = null;
+const RFID_LEN = 10;
+const RFID_CHAR_TIMEOUT = 80; // ms — RFID reader sangat cepat
+
+function onKeydown(e) {
+    // Jika user sedang fokus di form field (input/textarea), jangan intercept
+    const tag = document.activeElement?.tagName;
+    const isFormField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+    if (isFormField) {
+        // Jika di form field, tetap kumpulkan buffer tapi hanya proses saat Enter
+        // dan hanya jika buffer terisi cepat (RFID reader)
+        if (e.key === "Enter" && rfidBuffer.value.length === RFID_LEN) {
+            e.preventDefault();
+            submitRfid(rfidBuffer.value);
+            rfidBuffer.value = "";
+            clearTimeout(rfidTimer);
+        }
+        return; // biarkan event berjalan normal ke form field
+    }
+
+    // Di luar form field: tangkap karakter dari RFID reader
+    if (/^\d$/.test(e.key)) {
+        rfidBuffer.value += e.key;
+        clearTimeout(rfidTimer);
+        rfidTimer = setTimeout(() => {
+            rfidBuffer.value = "";
+        }, RFID_CHAR_TIMEOUT);
+    }
+
+    if (e.key === "Enter" && rfidBuffer.value.length === RFID_LEN) {
+        e.preventDefault();
+        submitRfid(rfidBuffer.value);
+        rfidBuffer.value = "";
+        clearTimeout(rfidTimer);
+    }
+}
+
+// Tangkap input cepat (dari RFID reader) bahkan saat di form field
+// dengan memantau keydown + timing
+let lastKeyTime = 0;
+let rapidBuffer = "";
+let rapidTimer = null;
+
+function onKeydownRapid(e) {
+    const now = Date.now();
+    const timeSinceLast = now - lastKeyTime;
+    lastKeyTime = now;
+
+    // Jika karakter datang sangat cepat (< 50ms) = RFID reader
+    if (/^\d$/.test(e.key) && timeSinceLast < 50) {
+        rapidBuffer += e.key;
+        clearTimeout(rapidTimer);
+        rapidTimer = setTimeout(() => {
+            rapidBuffer = "";
+        }, RFID_CHAR_TIMEOUT);
+    } else if (e.key !== "Enter") {
+        // Reset buffer jika ada jeda panjang (manusia mengetik)
+        if (timeSinceLast > 100) {
+            rapidBuffer = "";
+        }
+        if (/^\d$/.test(e.key)) {
+            rapidBuffer += e.key;
+        }
+    }
+
+    if (e.key === "Enter" && rapidBuffer.length === RFID_LEN) {
+        e.preventDefault();
+        submitRfid(rapidBuffer);
+        rapidBuffer = "";
+    }
+}
+
+async function submitRfid(uid) {
+    try {
+        const res = await fetch(route("rfid.login"), {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-TOKEN":
+                    document.querySelector('meta[name="csrf-token"]')
+                        ?.content ?? "",
+            },
+            body: JSON.stringify({ rfid_uid: uid }),
+        });
+
+        const data = await res.json();
+        if (res.ok) {
+            router.visit(data.redirect);
+        }
+    } catch (err) {
+        console.error("RFID error:", err);
+    }
+}
+
+onMounted(() => {
+    window.addEventListener("keydown", onKeydownRapid);
+});
+
+onUnmounted(() => {
+    window.removeEventListener("keydown", onKeydownRapid);
+    clearTimeout(rfidTimer);
+    clearTimeout(rapidTimer);
+});
 </script>
 
 <template>

@@ -3,7 +3,11 @@ import AppLayout from "@/Layouts/AppLayout.vue";
 import AppButton from "@/Components/Common/AppButton.vue";
 import { useForm } from "@inertiajs/vue3";
 
-const props = defineProps({ order: Object });
+// 1. Tambahkan 'lab' ke dalam defineProps agar Vue bisa membacanya
+const props = defineProps({
+    lab: Object, // <-- Tambahan baru
+    order: Object,
+});
 
 const STATUS_LABELS = {
     pending: "Menunggu Pembayaran",
@@ -21,15 +25,25 @@ const STATUS_COLORS = {
     cancelled: "bg-red-100 text-red-800",
 };
 
-// Form untuk update status
 const form = useForm({
     status: "",
     lab_notes: props.order.lab_notes ?? "",
 });
 
+// 2. Perbaiki fungsi updateStatus dengan dua parameter
 function updateStatus(newStatus) {
     form.status = newStatus;
-    form.patch(route("lab-admin.orders.update-status", props.order.id));
+
+    // Gunakan format object { lab: ..., order: ... } agar posisinya akurat
+    form.patch(
+        route("lab-admin.orders.update-status", {
+            lab: props.lab.id,
+            order: props.order.id,
+        }),
+        {
+            preserveScroll: true, // Supaya layar tidak loncat ke atas saat loading selesai
+        },
+    );
 }
 
 function formatPrice(price) {
@@ -75,7 +89,9 @@ function formatPrice(price) {
                             :key="item.id"
                             class="border-t"
                         >
-                            <td class="px-4 py-3">{{ item.service_name }}</td>
+                            <td class="px-4 py-3">
+                                {{ item.lab_service?.name || "Layanan/Barang" }}
+                            </td>
                             <td class="px-4 py-3 text-right">
                                 {{ item.quantity }}
                             </td>
@@ -118,7 +134,7 @@ function formatPrice(price) {
 
                 <textarea
                     v-model="form.lab_notes"
-                    placeholder="Catatan untuk pasien (opsional)"
+                    placeholder="Catatan untuk user (opsional)"
                     rows="3"
                     class="w-full border rounded p-2 text-sm resize-none"
                 />

@@ -1,90 +1,94 @@
 import { ref, computed } from "vue";
+import axios from "axios";
 
-// Singleton state — shared across all useCart() calls in the same session
-const items = ref([]); // [{ service, quantity, days? }]
+// State global
+const items = ref([]);
 
 export function useCart() {
     const totalItems = computed(() =>
         items.value.reduce((sum, i) => sum + i.quantity, 0),
     );
 
-    const totalPrice = computed(() =>
-        items.value.reduce((sum, i) => {
-            if (i.service.type === "sewa") {
-                return (
-                    sum +
-                    (Number(i.service.price_per_day) || 0) *
-                        (i.days ?? 1) *
-                        i.quantity
-                );
-            }
-            return sum + (Number(i.service.price) || 0) * i.quantity;
-        }, 0),
-    );
-
-    // days hanya relevan untuk tipe sewa
-    function addItem(service, days = 1, quantity = 1) {
+    function addItem(service, quantity = 1, days = 1) {
+        // Cek apakah sudah ada
         const existing = items.value.find((i) => i.service.id === service.id);
         if (existing) {
-            if (service.type === "sewa") {
-                // SET days (bukan tambah) — user mengatur ulang jumlah hari
-                existing.days = days ?? 1;
-            } else {
-                existing.quantity += quantity;
-            }
+            existing.quantity += quantity;
+            if (service.type === "sewa") existing.days = days;
         } else {
             items.value.push({
                 service,
                 quantity,
-                days: service.type === "sewa" ? (days ?? 1) : undefined,
+                days: service.type === "sewa" ? days : undefined,
+                checked: true,
             });
         }
+
+        // Kirim ke server
+        axios
+            .post(route("cart.add"), {
+                service_id: service.id,
+                quantity,
+                days: service.type === "sewa" ? days : undefined,
+            })
+            .catch(console.error);
     }
 
     function removeItem(serviceId) {
-        items.value = items.value.filter((i) => i.service.id !== serviceId);
+        const index = items.value.findIndex((i) => i.service.id === serviceId);
+        if (index > -1) items.value.splice(index, 1);
+        axios.delete(route("cart.remove", serviceId)).catch(console.error);
     }
 
     function updateQuantity(serviceId, quantity) {
         const item = items.value.find((i) => i.service.id === serviceId);
         if (!item) return;
-        if (quantity <= 0) removeItem(serviceId);
-        else item.quantity = quantity;
+        if (quantity <= 0) {
+            removeItem(serviceId);
+            return;
+        }
+        item.quantity = quantity;
+        axios
+            .patch(route("cart.update", serviceId), { quantity })
+            .catch(console.error);
     }
 
     function updateDays(serviceId, days) {
         const item = items.value.find((i) => i.service.id === serviceId);
-        if (!item) return;
-        if (days <= 0) removeItem(serviceId);
-        else item.days = days;
+        if (item && item.service.type === "sewa") {
+            item.days = days;
+            axios
+                .patch(route("cart.update", serviceId), { days })
+                .catch(console.error);
+        }
     }
 
-    function clearCart() {
-        items.value = [];
+    function isInCart(serviceId) {
+        return items.value.some((i) => i.service.id === serviceId);
     }
 
-    // Format ke payload yang diterima StoreServiceOrderRequest
-    // Untuk sewa: sertakan 'days' agar ServiceOrderService bisa hitung harga
-    function toOrderPayload(notes = "") {
-        return {
-            items: items.value.map((i) => ({
-                lab_service_id: i.service.id,
-                quantity: i.quantity,
-                ...(i.service.type === "sewa" ? { days: i.days ?? 1 } : {}),
-            })),
-            notes,
-        };
+    function getCartItem(serviceId) {
+        return items.value.find((i) => i.service.id === serviceId);
     }
 
+    function toCartPayload() {
+        return items.value.map((i) => ({
+            lab_service_id: i.service.id,
+            quantity: i.quantity,
+            days: i.days,
+        }));
+    }
+
+    // Export tambahan
     return {
         items,
         totalItems,
-        totalPrice,
         addItem,
         removeItem,
         updateQuantity,
         updateDays,
-        clearCart,
-        toOrderPayload,
+        isInCart, // <-- tambah
+        getCartItem, // <-- tambah
+        toCartPayload, // <-- tambah
     };
 }

@@ -56,4 +56,6 @@ class Booking extends Model
     public function isApproved(): bool  { return $this->status === 'approved'; }
     public function isRejected(): bool  { return $this->status === 'rejected'; }
     public function isCancelled(): bool { return $this->status === 'cancelled'; }
+    public function isActive(): bool { return $this->status === 'active'; }
+       public function isCompleted(): bool  { return $this->status === 'completed'; }
 }

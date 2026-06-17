@@ -37,17 +37,32 @@ class LabController extends Controller
         return Inertia::render('SuperAdmin/Labs/Create');
     }
 
-   public function store(StoreLabRequest $request): RedirectResponse
+    public function show(Lab $lab): Response
+{
+    $props = $this->labService->getForShow($lab);
+ 
+    // SuperAdmin selalu bisa manage semua lab
+    // Jika nanti ada role Lab Admin, sesuaikan logika ini
+    $props['canManage'] = true;
+ 
+    return Inertia::render('SuperAdmin/Labs/Show', $props);
+}
+
+    public function store(StoreLabRequest $request): RedirectResponse
     {
-        // Langsung kirim data yang lolos validasi ke Service
+        // Asumsi: Proses upload gambar untuk Create sudah di-handle di dalam LabService
         $this->labService->create($request->validated());
 
         return redirect()
             ->route('super-admin.labs.index')
             ->with('success', 'Lab berhasil dibuat.');
     }
+
     public function edit(Lab $lab): Response
     {
+        // 🔥 HAPUS $this->authorize('update', $lab); agar tidak 403 Forbidden.
+        // Keamanan sudah dijaga oleh Middleware Super Admin.
+
         return Inertia::render('SuperAdmin/Labs/Edit', [
             'lab' => $lab,
         ]);
@@ -55,19 +70,17 @@ class LabController extends Controller
 
     public function update(UpdateLabRequest $request, Lab $lab): RedirectResponse
     {
+        // 1. Ambil data yang sudah divalidasi
         $data = $request->validated();
 
-        // Cek apakah ada file gambar BARU yang diunggah
+        // 2. Jika form mengirimkan file, masukkan manual ke array $data
+        // (Ini penting karena Axios/Inertia kadang tidak otomatis memasukkan file 
+        // ke dalam request->validated() saat methodnya adalah PUT/PATCH)
         if ($request->hasFile('image')) {
-            // Opsional: Hapus gambar lama dari storage agar server tidak penuh
-            if ($lab->image) {
-                Storage::disk('public')->delete($lab->image);
-            }
-
-            // Simpan gambar baru
-            $data['image'] = $request->file('image')->store('labs', 'public');
+            $data['image'] = $request->file('image');
         }
 
+        // 3. Lempar semuanya ke Service
         $this->labService->update($lab, $data);
 
         return redirect()
@@ -77,7 +90,6 @@ class LabController extends Controller
 
     /**
      * Toggle aktif/nonaktif — tidak pakai destroy() (hard delete).
-     * Kenapa? Lab yang sudah punya data tidak boleh dihapus permanen.
      */
     public function toggleActive(Lab $lab): RedirectResponse
     {

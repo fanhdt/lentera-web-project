@@ -1,16 +1,13 @@
 <script setup>
 import { Images } from "../Utils/helper";
 import { usePage } from "@inertiajs/vue3";
-import { computed } from "vue";
+import { router } from "@inertiajs/vue3";
+import { computed, ref, onMounted, onUnmounted } from "vue";
 
 defineProps({
-    title: {
-        type: String,
-        default: "",
-    },
+    title: { type: String, default: "" },
 });
 
-// Ambil previewStats dari Inertia shared props
 const page = usePage();
 const stats = computed(
     () =>
@@ -22,17 +19,70 @@ const stats = computed(
         },
 );
 
-// Format angka besar: 1284 → "1,284"
 const fmt = (n) => Number(n ?? 0).toLocaleString("id-ID");
-
-// Format rupiah ringkas: 18500000 → "Rp 18,5 Jt"
 const fmtRupiah = (n) => {
     if (!n) return "Rp 0";
-    if (n >= 1_000_000)
-        return `Rp ${(n / 1_000_000).toFixed(1).replace(".", ",")} Jt`;
+    if (n >= 1_000_000) return `Rp ${(n / 1_000_000).toFixed(1).replace(".", ",")} Jt`;
     if (n >= 1_000) return `Rp ${(n / 1_000).toFixed(0)} Rb`;
     return `Rp ${n}`;
 };
+
+// ── RFID ────────────────────────────────────────────────────────────────────
+const rfidBuffer = ref("");
+const rfidTimer  = ref(null);
+const RFID_LEN   = 10;
+
+function onKeydown(e) {
+    // Abaikan jika user sedang fokus di input form biasa
+    const tag = document.activeElement?.tagName;
+    const type = document.activeElement?.type;
+    const isFormField = (tag === "INPUT" && type !== "hidden") || tag === "TEXTAREA";
+
+    // Kalau di form field, tetap tangkap tapi hanya jika datang sangat cepat (RFID reader)
+    if (/^\d$/.test(e.key)) {
+        rfidBuffer.value += e.key;
+
+        clearTimeout(rfidTimer.value);
+        rfidTimer.value = setTimeout(() => {
+            rfidBuffer.value = "";
+        }, 80); // 80ms — RFID reader sangat cepat, human typing lebih lambat
+    }
+
+    if (e.key === "Enter" && rfidBuffer.value.length === RFID_LEN) {
+        e.preventDefault();
+        submitRfid(rfidBuffer.value);
+        rfidBuffer.value = "";
+        clearTimeout(rfidTimer.value);
+    }
+}
+
+async function submitRfid(uid) {
+    console.log("RFID:", uid);
+    try {
+        const res = await fetch("/auth/rfid", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]')?.content ?? "",
+            },
+            body: JSON.stringify({ rfid_uid: uid }),
+        });
+
+        const data = await res.json();
+        console.log("Response:", data);
+
+        if (res.ok) router.visit(data.redirect);
+        else console.warn("RFID gagal:", data.message);
+    } catch (err) {
+        console.error("RFID error:", err);
+    }
+}
+
+onMounted(()  => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => {
+    window.removeEventListener("keydown", onKeydown);
+    clearTimeout(rfidTimer.value);
+});
 </script>
 
 <template>

@@ -12,4 +12,14 @@ export default defineConfig({
         vue(),
         tailwindcss(),
     ],
+    server: {
+        cors: true, 
+        strictPort: true,
+        hmr: {
+            host: "localhost",
+        },
+        watch: {
+            usePolling: true,
+        },
+    },
 });

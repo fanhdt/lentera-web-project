@@ -112,8 +112,19 @@ class PaymentService
 
         // Kalau sudah bayar, update status order juga
         if ($newStatus === 'paid') {
-            $payment->serviceOrder->update(['status' => 'paid']);
-        }
+    $serviceOrder = $payment->serviceOrder;
+    $serviceOrder->update(['status' => 'paid']);
+
+    // ── TAMBAHAN: Cek apakah ada item jasa foto, lalu buat JasaOrder ──
+    $hasJasaFoto = $serviceOrder->items()
+        ->whereHas('labService', fn($q) => $q->where('type', 'jasa'))
+        ->exists();
+
+    if ($hasJasaFoto) {
+        app(\App\Services\JasaOrderService::class)
+            ->createFromServiceOrder($serviceOrder);
+    }
+}
     }
 
     /**

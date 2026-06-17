@@ -10,7 +10,6 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
-            // role global — super_admin tidak terikat lab
             $table->enum('role', ['super_admin', 'lab_admin', 'user'])
                   ->default('user')
                   ->after('email');

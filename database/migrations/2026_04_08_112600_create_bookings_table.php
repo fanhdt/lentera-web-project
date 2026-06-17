@@ -18,7 +18,14 @@ return new class extends Migration
             $table->time('start_time');
             $table->time('end_time');
             $table->enum('type', ['free', 'paid'])->default('free');
-            $table->enum('status', ['pending', 'approved', 'rejected', 'cancelled'])->default('pending');
+            $table->enum('status', [
+            'pending',
+            'approved',
+            'active',     // <-- Tambahan untuk status Check-in
+            'completed',  // <-- Tambahan untuk status Check-out
+            'rejected',
+            'cancelled'
+            ])->default('pending');
             $table->string('purpose'); // keperluan booking
             $table->text('notes')->nullable();
             $table->decimal('total_price', 10, 2)->default(0);

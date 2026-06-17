@@ -1,9 +1,3 @@
-<!-- resources/js/Components/Lab/LabForm.vue -->
-<!--
-  Komponen form yang sama dipakai di Create dan Edit.
-  Bedanya hanya: Edit menerima prop `lab` untuk pre-fill,
-  dan submit action-nya berbeda.
--->
 <script setup>
 import { computed, ref } from "vue";
 import AppInput from "@/Components/Common/AppInput.vue";
@@ -16,7 +10,6 @@ const props = defineProps({
         default: false,
     },
     existingImage: {
-        // 👇 Ubah dari existingLogo
         type: String,
         default: null,
     },
@@ -24,14 +17,13 @@ const props = defineProps({
 
 const emit = defineEmits(["submit"]);
 
-const imagePreview = ref(null); // 👇 Ubah dari logoPreview
+const imagePreview = ref(null);
 
 function handleImageChange(e) {
-    // 👇 Sesuaikan nama fungsinya
     const file = e.target.files?.[0];
     if (!file) return;
 
-    props.form.image = file; // 👇 Kirim sebagai image
+    props.form.image = file;
 
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -41,10 +33,12 @@ function handleImageChange(e) {
 }
 
 const currentImage = computed(() => {
-    // 👇 Sesuaikan computed-nya
     if (imagePreview.value) return imagePreview.value;
-    if (props.existingImage) return `/storage/${props.existingImage}`;
-    return null;
+    if (props.existingImage) {
+        return props.existingImage.startsWith("http")
+            ? props.existingImage
+            : `/storage/${props.existingImage}`;
+    }
 });
 </script>
 
@@ -62,8 +56,8 @@ const currentImage = computed(() => {
                 >
                     <img
                         v-if="currentImage"
+                        :key="currentImage"
                         :src="currentImage"
-                        alt="Preview image"
                         class="w-full h-full object-cover"
                     />
                     <span v-else class="text-3xl">🏢</span>
@@ -98,6 +92,7 @@ const currentImage = computed(() => {
 
         <!-- Grid 2 kolom -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Input Nama Lab -->
             <AppInput
                 v-model="form.name"
                 label="Nama Lab *"
@@ -105,6 +100,32 @@ const currentImage = computed(() => {
                 :error="form.errors.name"
             />
 
+            <!-- Input Tipe Lab (Baru) -->
+            <div class="flex flex-col gap-1">
+                <label class="text-sm font-medium text-gray-700"
+                    >Tipe Lab *</label
+                >
+                <select
+                    v-model="form.type"
+                    class="w-full px-4 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-white hover:border-gray-400 transition"
+                    :class="{ 'border-red-500': form.errors.type }"
+                >
+                    <option value="" disabled>-- Pilih Tipe Lab --</option>
+                    <option value="photography">
+                        Lab Fotografi (Portfolio & Studio)
+                    </option>
+                    <option value="computer">
+                        Lab Komputer (PC & Software)
+                    </option>
+                    <option value="audio">Lab Audio (Recording & Sound)</option>
+                    <option value="default">Lab Standar (Lainnya)</option>
+                </select>
+                <p v-if="form.errors.type" class="text-xs text-red-500">
+                    {{ form.errors.type }}
+                </p>
+            </div>
+
+            <!-- Input Kode Lab -->
             <AppInput
                 v-model="form.code"
                 label="Kode Lab *"
@@ -112,20 +133,23 @@ const currentImage = computed(() => {
                 :error="form.errors.code"
             />
 
-            <AppInput
-                v-model="form.email"
-                label="Email"
-                type="email"
-                placeholder="lab@universitas.ac.id"
-                :error="form.errors.email"
-            />
-
+            <!-- Input Telepon -->
             <AppInput
                 v-model="form.phone"
                 label="No. Telepon"
                 type="tel"
                 placeholder="0812xxxx"
                 :error="form.errors.phone"
+            />
+
+            <!-- Input Email dibikin full-width atau di kolom tersendiri -->
+            <AppInput
+                v-model="form.email"
+                label="Email"
+                type="email"
+                placeholder="lab@universitas.ac.id"
+                :error="form.errors.email"
+                class="md:col-span-2"
             />
         </div>
 
@@ -137,6 +161,7 @@ const currentImage = computed(() => {
                 rows="3"
                 placeholder="Deskripsi singkat tentang lab..."
                 class="w-full px-4 py-2.5 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none hover:border-gray-400 transition"
+                :class="{ 'border-red-500': form.errors.description }"
             />
             <p v-if="form.errors.description" class="text-xs text-red-500">
                 {{ form.errors.description }}
@@ -144,12 +169,13 @@ const currentImage = computed(() => {
         </div>
 
         <div class="flex flex-col gap-1">
-            <label class="text-sm font-medium text-gray-700">Alamat</label>
+            <label class="text-sm font-medium text-gray-700">Lokasi</label>
             <textarea
                 v-model="form.address"
                 rows="2"
                 placeholder="Gedung A Lantai 2, Kampus Utama..."
                 class="w-full px-4 py-2.5 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none hover:border-gray-400 transition"
+                :class="{ 'border-red-500': form.errors.address }"
             />
             <p v-if="form.errors.address" class="text-xs text-red-500">
                 {{ form.errors.address }}

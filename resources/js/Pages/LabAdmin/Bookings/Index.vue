@@ -152,7 +152,7 @@ function applyFilter(extra = {}) {
                             "
                             class="text-sm text-indigo-600 hover:underline"
                         >
-                            Detail →
+                            Detail
                         </Link>
                     </td>
                 </tr>

@@ -10,6 +10,7 @@ use App\Services\BookingService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Booking;
+use App\Models\LabPortfolio;
 
 class BookingController extends Controller
 {
@@ -26,27 +27,34 @@ class BookingController extends Controller
     }
 
     public function show(Lab $lab)
-{
-    $bookings = Booking::where('lab_id', $lab->id)
-        ->where('status', 'approved')
-        ->with('user')
-        ->get()
-        ->map(fn($b) => [
-            'id'         => $b->id,
-           'date' => $b->date->format('Y-m-d'),
-            'start_time' => $b->start_time,
-            'end_time'   => $b->end_time,
-            'purpose'    => $b->purpose,
-            'type'       => $b->type,
-            'user'       => ['name' => $b->user?->name],
-        ]);
+    {
+        // 1. Tetap ambil data jadwal booking yang sudah di-approve (untuk kalender mahasiswa)
+        $bookings = Booking::where('lab_id', $lab->id)
+            ->where('status', 'approved')
+            ->with('user')
+            ->get()
+            ->map(fn($b) => [
+                'id'         => $b->id,
+                'date'       => $b->date->format('Y-m-d'),
+                'start_time' => $b->start_time,
+                'end_time'   => $b->end_time,
+                'purpose'    => $b->purpose,
+                'type'       => $b->type,
+                'user'       => ['name' => $b->user?->name],
+            ]);
 
-    return Inertia::render('User/Booking/Show', [
-        'lab'      => $lab->load('admins'),
-        'bookings' => $bookings,
-        'services' => [], // relasi di-comment → kirim array kosong dulu
-    ]);
-}
+        // 2. Ambil data lengkap lab (Services, Portfolio, Equipment) lewat LabService
+        $props = app(\App\Services\LabService::class)->getForShow($lab);
+
+        // 3. Tambahkan data bookings dan flag canManage ke array props
+        $props['bookings'] = $bookings;
+        $props['canManage'] = false; // Mahasiswa/User biasa tidak bisa edit lab
+
+        $props['portfolio'] = LabPortfolio::where('lab_id', $lab->id)->latest()->get();
+
+        // 4. Render ke view yang benar (resources/js/Pages/Labs/Show.vue)
+        return Inertia::render('Labs/Show', $props);
+    }
 
     // Halaman form booking (pilih slot + isi detail)
     public function create(Request $request, Lab $lab)

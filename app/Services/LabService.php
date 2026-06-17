@@ -117,4 +117,26 @@ class LabService
 
         return $slug;
     }
+
+    public function getForShow(Lab $lab): array
+{
+    $services = \App\Models\LabService::where('lab_id', $lab->id)
+        ->where('is_active', true)
+        ->orderBy('name')
+        ->get()
+        ->append(['image_url_formatted', 'formatted_price', 'formatted_price_per_day', 'is_external']);
+
+    $data = [
+        'lab'      => $lab,
+        'services' => $services,
+    ];
+
+    if ($lab->type === 'photography') {
+        $data['portfolio'] = $lab->portfolio()->get();
+        $data['equipment'] = $lab->equipment()->get();
+    }
+
+    return $data;
+}
+    
 }

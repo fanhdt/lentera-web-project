@@ -22,8 +22,7 @@ class LabServiceController extends Controller
     {
         $this->authorizeLab($lab);
 
-        $services = LabService::where('lab_id', $lab->id)
-            ->paginate(15);
+        $services = LabService::where('lab_id', $lab->id)->paginate(15);
 
         return inertia('LabAdmin/Services/Index', compact('lab', 'services'));
     }
@@ -45,7 +44,11 @@ class LabServiceController extends Controller
         $data['lab_id'] = $lab->id;
         $data['slug']   = Str::slug($data['name']);
 
-        // Handle image upload
+        // Decode peralatan dari string JSON ke Array asli PHP
+        if (isset($data['equipment']) && is_string($data['equipment'])) {
+            $data['equipment'] = json_decode($data['equipment'], true) ?? [];
+        }
+
         if ($request->hasFile('image')) {
             $data['image'] = $request->file('image')->store('services', 'public');
         }
@@ -75,12 +78,25 @@ class LabServiceController extends Controller
         $data         = $request->validated();
         $data['slug'] = Str::slug($data['name']);
 
-        // Handle image upload — hapus gambar lama jika ada gambar baru
+        // Decode peralatan dari string JSON ke Array asli PHP saat update
+        if (isset($data['equipment']) && is_string($data['equipment'])) {
+            $data['equipment'] = json_decode($data['equipment'], true) ?? [];
+        }
+
+        // ── Upload gambar baru ────────────────────────────────────────────
         if ($request->hasFile('image')) {
             if ($service->image) {
                 Storage::disk('public')->delete($service->image);
             }
             $data['image'] = $request->file('image')->store('services', 'public');
+        }
+
+        // ── Hapus gambar tanpa upload baru (flag dari Vue clearImage()) ───
+        elseif ($request->boolean('remove_image')) {
+            if ($service->image) {
+                Storage::disk('public')->delete($service->image);
+            }
+            $data['image'] = null;
         }
 
         $service->update($data);
@@ -96,7 +112,7 @@ class LabServiceController extends Controller
         $this->authorizeLab($lab);
         $this->authorizeService($lab, $service);
 
-        $service->update(['is_active' => ! $service->is_active]);
+        $service->update(['is_active' => !$service->is_active]);
 
         $status = $service->is_active ? 'diaktifkan' : 'dinonaktifkan';
 
@@ -109,7 +125,6 @@ class LabServiceController extends Controller
         $this->authorizeLab($lab);
         $this->authorizeService($lab, $service);
 
-        // Hapus gambar dari storage saat service dihapus
         if ($service->image) {
             Storage::disk('public')->delete($service->image);
         }
@@ -119,10 +134,11 @@ class LabServiceController extends Controller
         return back()->with('success', 'Layanan berhasil dihapus.');
     }
 
+    // ── Private helpers ───────────────────────────────────────────────────────
+
     private function authorizeLab(Lab $lab): void
     {
-        $adminLab = $this->getAdminLab();
-        if ($lab->id !== $adminLab->id) {
+        if ($lab->id !== $this->getAdminLab()->id) {
             abort(403);
         }
     }

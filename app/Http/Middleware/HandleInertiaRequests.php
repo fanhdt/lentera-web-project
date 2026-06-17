@@ -26,15 +26,20 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $user ? [
-                    'id'     => $user->id,
-                    'name'   => $user->name,
-                    'email'  => $user->email,
-                    'role'   => $user->role,
-                    'avatar' => $user->avatar,
-                    'labs'   => $user->labs ?? [],
-                ] : null,
-            ],
+    'user' => $user ? [
+        'id'     => $user->id,
+        'name'   => $user->name,
+        'email'  => $user->email,
+        'role'   => $user->role,
+        'avatar' => $user->avatar,
+        'labs'   => $user->labs ?? [],
+        'cart' => fn () => session()->get('cart', []),
+    ] : null,
+
+    'permissions' => $user
+        ? $user->getAllPermissions()->pluck('name')
+        : [],
+],
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error'   => $request->session()->get('error'),

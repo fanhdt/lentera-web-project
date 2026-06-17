@@ -1,12 +1,14 @@
+<!-- resources/js/Pages/LabAdmin/Services/Index.vue -->
+
 <script setup>
-import { ref, computed } from "vue";
+import { ref } from "vue";
 import { router, Link } from "@inertiajs/vue3";
 import AppLayout from "@/Layouts/AppLayout.vue";
 import AppTable from "@/Components/Common/AppTable.vue";
 import AppBadge from "@/Components/Common/AppBadge.vue";
 import AppButton from "@/Components/Common/AppButton.vue";
 import AppPagination from "@/Components/Common/AppPagination.vue";
-import { useServiceForm } from "@/Composables/useServiceForm";
+// FIX: hapus import useServiceForm — tidak ada hubungannya dengan halaman index
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 const props = defineProps({
@@ -31,8 +33,7 @@ function applyFilters() {
     );
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-const { priceLabel } = useServiceForm();
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const IMAGE_PLACEHOLDER =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='8' fill='%23F3F4F6'/%3E%3Cpath d='M16 30l7-9 5 6 3-4 7 7H16z' fill='%23D1D5DB'/%3E%3Ccircle cx='30' cy='19' r='3' fill='%23D1D5DB'/%3E%3C/svg%3E";
@@ -49,7 +50,20 @@ function typeLabel(type) {
     return type === "sewa" ? "Sewa" : "Jasa";
 }
 
-// ─── Actions ─────────────────────────────────────────────────────────────────
+// FIX: priceLabel didefinisikan sebagai function lokal di sini,
+//      bukan diambil dari useServiceForm (yang memang tidak mengexportnya).
+//      Model sudah punya formatted_price & formatted_price_per_day via $appends,
+//      jadi kita tinggal pakai langsung.
+function priceLabel(service) {
+    if (service.type === "sewa") {
+        // formatted_price_per_day dari model: "Rp 150.000 / hari" atau "-"
+        return service.formatted_price_per_day ?? "-";
+    }
+    // formatted_price dari model: "Rp 200.000" atau "Custom"
+    return service.formatted_price ?? "Custom";
+}
+
+// ─── Actions ──────────────────────────────────────────────────────────────────
 function toggleActive(service) {
     router.patch(
         route("lab-admin.services.toggle-active", {
@@ -126,7 +140,6 @@ const columns = [
             <div
                 class="flex flex-wrap items-center gap-3 bg-gray-50 rounded-xl px-4 py-3 border border-gray-100"
             >
-                <!-- Type filter -->
                 <div class="flex items-center gap-2">
                     <label
                         class="text-xs font-medium text-gray-500 uppercase tracking-wide"
@@ -147,7 +160,6 @@ const columns = [
                     </select>
                 </div>
 
-                <!-- Reset -->
                 <button
                     v-if="filterType"
                     class="text-xs text-gray-400 hover:text-gray-600 underline ml-auto"
@@ -198,7 +210,7 @@ const columns = [
                         </AppBadge>
                     </td>
 
-                    <!-- Price -->
+                    <!-- Price — pakai function priceLabel lokal -->
                     <td
                         class="px-4 py-3 text-sm font-medium text-gray-700 whitespace-nowrap"
                     >
@@ -217,7 +229,7 @@ const columns = [
                     <!-- Actions -->
                     <td class="px-4 py-3">
                         <div class="flex items-center gap-1 flex-wrap">
-                            <!-- Visit (external) -->
+                            <!-- Kunjungi (eksternal) -->
                             <a
                                 v-if="service.external_link"
                                 :href="service.external_link"
@@ -271,7 +283,7 @@ const columns = [
                                 }}
                             </button>
 
-                            <!-- Delete -->
+                            <!-- Hapus -->
                             <button
                                 class="inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-md bg-red-50 text-red-700 hover:bg-red-100 transition"
                                 @click="deleteService(service)"

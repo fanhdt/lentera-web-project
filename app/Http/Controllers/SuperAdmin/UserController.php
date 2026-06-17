@@ -7,9 +7,10 @@ use App\Models\Lab;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-Use illuminate\Support\Facades\DB;
+Use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
+
 
 class UserController extends Controller
 {

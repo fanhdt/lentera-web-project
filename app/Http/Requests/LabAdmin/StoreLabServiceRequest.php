@@ -30,19 +30,25 @@ class StoreLabServiceRequest extends FormRequest
 
             'image'         => ['nullable', 'image', 'max:2048'],
             'is_active'     => ['boolean'],
+
+            // ── TAMBAHKAN VALIDASI FIELD BARU DI SINI ──
+            'duration'      => ['nullable', 'string', 'max:255'],
+            'session_count' => ['nullable', 'integer', 'min:0'],
+            'notes'         => ['nullable', 'string'],
+            'equipment'     => ['nullable', 'string'], // Diterima sebagai string JSON dari form-data
         ];
     }
 
     public function messages(): array
     {
         return [
-            'type.required'          => 'Tipe layanan wajib dipilih.',
-            'type.in'                => 'Tipe layanan harus Sewa atau Jasa.',
+            'type.required'             => 'Tipe layanan wajib dipilih.',
+            'type.in'                   => 'Tipe layanan harus Sewa atau Jasa.',
             'price_per_day.required_if' => 'Harga per hari wajib diisi untuk layanan sewa.',
-            'stock.required_if'      => 'Stok wajib diisi untuk layanan sewa.',
-            'external_link.url'      => 'Format URL tidak valid.',
-            'image.image'            => 'File harus berupa gambar.',
-            'image.max'              => 'Ukuran gambar maksimal 2MB.',
+            'stock.required_if'         => 'Stok wajib diisi untuk layanan sewa.',
+            'external_link.url'         => 'Format URL tidak valid.',
+            'image.image'               => 'File harus berupa gambar.',
+            'image.max'                 => 'Ukuran gambar maksimal 2MB.',
         ];
     }
 }

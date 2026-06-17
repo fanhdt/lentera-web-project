@@ -180,7 +180,7 @@ const filtered = computed(() =>
                             <span
                                 class="text-xs font-medium transition-colors group-hover:text-[#F5A91D] text-gray-400"
                             >
-                                Lihat jadwal →
+                                Lihat jadwal
                             </span>
                         </div>
                     </div>

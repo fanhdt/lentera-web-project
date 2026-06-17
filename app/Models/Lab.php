@@ -16,6 +16,7 @@ class Lab extends Model
 
     protected $fillable = [
         'name',
+        'type',
         'slug',
         'code',
         'description',
@@ -30,6 +31,8 @@ class Lab extends Model
     protected $casts = [
         'is_active' => 'boolean',
     ];
+
+    protected $appends = ['image_url', 'logo_url'];
 
     // ─── Boot: auto-generate slug dari name ───────────────────────
     // Kenapa di boot? Agar konsisten, tidak perlu ingat di setiap
@@ -76,15 +79,43 @@ public function bookings()
     return $this->hasMany(Booking::class);
 }
 
-    // Akan dipakai nanti untuk booking, service, order, dll
-    // public function bookings(): HasMany { ... }
-    // public function services(): HasMany { ... }
+public function services(): HasMany
+    {
+        return $this->hasMany(LabService::class); // Ganti dari LabOffering menjadi LabService
+    }
 
-    // ─── Scope ─────────────────────────────────────────────────────
-
+public function portfolio(): HasMany
+{
+    return $this->hasMany(LabPortfolio::class)->orderBy('sort_order');
+}
+ 
+public function equipment(): HasMany
+{
+    return $this->hasMany(LabEquipment::class);
+}
     // Hanya lab yang aktif
     public function scopeActive($query)
     {
         return $query->where('is_active', true);
     }
+
+   public function getImageUrlAttribute(): ?string
+{
+    if (!$this->image) return null;
+    $cleanPath = ltrim($this->image, '/');
+    if (str_starts_with($cleanPath, 'storage/')) {
+        return asset($cleanPath);
+    }
+    return asset('storage/' . $cleanPath);
+}
+
+public function getLogoUrlAttribute(): ?string
+{
+    if (!$this->logo) return null;
+    $cleanPath = ltrim($this->logo, '/');
+    if (str_starts_with($cleanPath, 'storage/')) {
+        return asset($cleanPath);
+    }
+    return asset('storage/' . $cleanPath);
+}
 }

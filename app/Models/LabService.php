@@ -24,20 +24,30 @@ class LabService extends Model
         'external_link',
         'image',
         'is_active',
+
+ 
+        'duration',       
+        'session_count',  
+        'notes',          
+        'equipment',      
+        'gallery',        
     ];
 
     protected $appends = [
-        'image_url',        // selalu sertakan di serialisasi JSON
+        'image_url_formatted',
         'is_external',
         'formatted_price',
         'formatted_price_per_day',
     ];
 
     protected $casts = [
-        'price'         => 'decimal:2',
-        'price_per_day' => 'decimal:2',
-        'stock'         => 'integer',
-        'is_active'     => 'boolean',
+        'equipment'       => 'array',
+        'gallery'         => 'array',
+        'price'           => 'decimal:2',
+        'price_per_day'   => 'decimal:2',
+        'stock'           => 'integer',
+        'session_count'   => 'integer',
+        'is_active'       => 'boolean',
     ];
 
     // ── Relasi ────────────────────────────────────────────────────────────────
@@ -66,13 +76,18 @@ class LabService extends Model
 
     // ── Accessors ─────────────────────────────────────────────────────────────
 
-    // URL publik gambar — null jika tidak ada
-    public function getImageUrlAttribute(): ?string
-    {
-        return $this->image ? Storage::url($this->image) : null;
+public function getImageUrlFormattedAttribute(): ?string
+{
+    if (!$this->image) return null;
+
+    if (str_starts_with($this->image, 'http')) {
+        return $this->image;
     }
 
-    // Format harga untuk display (jasa)
+    // ← Tentukan disk 'public' secara eksplisit
+    return Storage::disk('public')->url($this->image);
+}
+
     public function getFormattedPriceAttribute(): string
     {
         return $this->price
@@ -80,7 +95,6 @@ class LabService extends Model
             : 'Custom';
     }
 
-    // Format harga per hari untuk display (sewa)
     public function getFormattedPricePerDayAttribute(): string
     {
         return $this->price_per_day
@@ -88,7 +102,6 @@ class LabService extends Model
             : '-';
     }
 
-    // Apakah layanan ini eksternal (ada external_link)
     public function getIsExternalAttribute(): bool
     {
         return !empty($this->external_link);
@@ -96,7 +109,6 @@ class LabService extends Model
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    // Hitung total harga sewa berdasarkan jumlah hari
     public function calculateRentalTotal(int $days): float
     {
         return (float) $this->price_per_day * $days;

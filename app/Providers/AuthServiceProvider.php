@@ -1,8 +1,12 @@
 <?php
 
-use App\Models\ServiceOrder;
-use App\Policies\ServiceOrderPolicy;
+use Illuminate\Support\Facades\Gate;
 
-protected $policies = [
-    ServiceOrder::class => ServiceOrderPolicy::class,
-];
+public function boot()
+{
+    $this->registerPolicies();
+
+    Gate::before(function ($user, $ability) {
+        return $user->hasRole('super_admin') ? true : null;
+    });
+}

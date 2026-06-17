@@ -62,12 +62,10 @@ class AuthService
         session(['current_lab_id' => $firstLab->id]);
     }
 }
-        return match ($user->role) {
-            'super_admin' => route('super-admin.dashboard'),
-            default       => route('dashboard'),
-
-
-        };
+        return match (true) {
+    $user->hasRole('super_admin') => route('super-admin.dashboard'),
+    default => route('dashboard'),
+};
     }
 
 

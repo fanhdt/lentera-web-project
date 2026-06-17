@@ -9,7 +9,7 @@ class ServiceOrderItem extends Model
 {
     protected $fillable = [
         'service_order_id', 'lab_service_id',
-        'service_name', 'price', 'unit', 'quantity', 'subtotal',
+        'service_name', 'price', 'unit', 'quantity', 'days', 'subtotal', 
     ];
 
     protected $casts = [

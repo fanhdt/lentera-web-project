@@ -1,0 +1,5312 @@
+
+
+=== FILE: app/Providers/AppServiceProvider.php ===
+<?php
+
+namespace App\Providers;
+
+use App\Models\ServiceOrder;
+use App\Policies\ServiceOrderPolicy;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        //
+    }
+
+    public function boot(): void
+    {
+        Gate::policy(ServiceOrder::class, ServiceOrderPolicy::class);
+    }
+}
+
+
+=== FILE: app/Providers/AuthServiceProvider.php ===
+<?php
+
+use Illuminate\Support\Facades\Gate;
+
+public function boot()
+{
+    $this->registerPolicies();
+
+    Gate::before(function ($user, $ability) {
+        return $user->hasRole('super_admin') ? true : null;
+    });
+}
+
+=== FILE: app/Models/LabService.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
+
+class LabService extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'lab_id',
+        'name',
+        'slug',
+        'description',
+        'type',
+        'price',
+        'price_per_day',
+        'stock',
+        'external_link',
+        'image',
+        'is_active',
+
+ 
+        'duration',       
+        'session_count',  
+        'notes',          
+        'equipment',      
+        'gallery',        
+    ];
+
+    protected $appends = [
+        'image_url_formatted',
+        'is_external',
+        'formatted_price',
+        'formatted_price_per_day',
+    ];
+
+    protected $casts = [
+        'equipment'       => 'array',
+        'gallery'         => 'array',
+        'price'           => 'decimal:2',
+        'price_per_day'   => 'decimal:2',
+        'stock'           => 'integer',
+        'session_count'   => 'integer',
+        'is_active'       => 'boolean',
+    ];
+
+    // ── Relasi ────────────────────────────────────────────────────────────────
+
+    public function lab(): BelongsTo
+    {
+        return $this->belongsTo(Lab::class);
+    }
+
+    public function orderItems(): HasMany
+    {
+        return $this->hasMany(ServiceOrderItem::class);
+    }
+
+    // ── Scopes ────────────────────────────────────────────────────────────────
+
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+
+    public function scopeOfType($query, string $type)
+    {
+        return $query->where('type', $type);
+    }
+
+    // ── Accessors ─────────────────────────────────────────────────────────────
+
+public function getImageUrlFormattedAttribute(): ?string
+{
+    if (!$this->image) return null;
+
+    if (str_starts_with($this->image, 'http')) {
+        return $this->image;
+    }
+
+    // ← Tentukan disk 'public' secara eksplisit
+    return Storage::disk('public')->url($this->image);
+}
+
+    public function getFormattedPriceAttribute(): string
+    {
+        return $this->price
+            ? 'Rp ' . number_format($this->price, 0, ',', '.')
+            : 'Custom';
+    }
+
+    public function getFormattedPricePerDayAttribute(): string
+    {
+        return $this->price_per_day
+            ? 'Rp ' . number_format($this->price_per_day, 0, ',', '.') . ' / hari'
+            : '-';
+    }
+
+    public function getIsExternalAttribute(): bool
+    {
+        return !empty($this->external_link);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    public function calculateRentalTotal(int $days): float
+    {
+        return (float) $this->price_per_day * $days;
+    }
+}
+
+=== FILE: app/Models/Booking.php ===
+<?php
+// app/Models/Booking.php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class Booking extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'code', 'lab_id', 'user_id', 'date', 'start_time', 'end_time',
+        'type', 'status', 'purpose', 'notes', 'total_price',
+        'reviewed_by', 'reviewed_at', 'reject_reason',
+    ];
+
+    protected $casts = [
+        'date'        => 'date',
+        'reviewed_at' => 'datetime',
+        'total_price' => 'decimal:2',
+    ];
+
+    public function lab()
+    {
+        return $this->belongsTo(Lab::class);
+    }
+
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function reviewer()
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function items()
+    {
+        return $this->hasMany(BookingItem::class);
+    }
+
+    public function scopePending($query)
+    {
+        return $query->where('status', 'pending');
+    }
+
+    public function scopeApproved($query)
+    {
+        return $query->where('status', 'approved');
+    }
+
+    public function isPending(): bool   { return $this->status === 'pending'; }
+    public function isApproved(): bool  { return $this->status === 'approved'; }
+    public function isRejected(): bool  { return $this->status === 'rejected'; }
+    public function isCancelled(): bool { return $this->status === 'cancelled'; }
+    public function isActive(): bool { return $this->status === 'active'; }
+       public function isCompleted(): bool  { return $this->status === 'completed'; }
+}
+
+
+=== FILE: app/Models/LabEquipment.php ===
+<?php 
+
+namespace App\Models;
+ 
+use Illuminate\Database\Eloquent\Model;
+ 
+class LabEquipment extends Model
+{
+    protected $table = 'lab_equipment';
+ 
+    protected $fillable = [
+        'lab_id', 'name', 'category',
+        'quantity', 'available', 'condition', 'notes',
+    ];
+}
+
+=== FILE: app/Models/ServiceOrder.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class ServiceOrder extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'order_number', 'lab_id', 'user_id', 'status',
+        'notes', 'lab_notes', 'subtotal', 'discount', 'total',
+        'completed_at','pickup_deadline'
+    ];
+
+    protected $casts = [
+        'subtotal'     => 'decimal:2',
+        'discount'     => 'decimal:2',
+        'total'        => 'decimal:2',
+        'completed_at' => 'datetime',
+        'pickup_deadline' => 'datetime',
+    ];
+
+    public function lab(): BelongsTo
+    {
+        return $this->belongsTo(Lab::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(ServiceOrderItem::class);
+    }
+
+    public function payment(): HasOne
+    {
+        return $this->hasOne(Payment::class);
+    }
+
+    // Helper methods untuk cek status — dipakai di controller dan Vue (via $order->is_pending)
+    public function isPending(): bool    { return $this->status === 'pending'; }
+    public function isPaid(): bool       { return $this->status === 'paid'; }
+    public function isProcessing(): bool { return $this->status === 'processing'; }
+    public function isActive(): bool { return $this->status === 'active'; }
+    public function isCompleted(): bool  { return $this->status === 'completed'; }
+    public function isCancelled(): bool  { return $this->status === 'cancelled'; }
+
+    public function isExpired(): bool
+{
+    return $this->status === 'pending'
+        && $this->pickup_deadline
+        && now()->isAfter($this->pickup_deadline);
+}
+
+    // Bisa dibatalkan hanya kalau masih pending atau paid
+    public function isCancellable(): bool
+    {
+        return in_array($this->status, ['pending', 'paid']);
+    }
+
+    // Helper untuk logika di Controller
+public function isReadyForPickup(): bool
+{
+    return in_array($this->status, ['approved', 'paid']);
+}
+}
+
+
+=== FILE: app/Models/ServiceOrderItem.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class ServiceOrderItem extends Model
+{
+    protected $fillable = [
+        'service_order_id', 'lab_service_id',
+        'service_name', 'price', 'unit', 'quantity', 'days', 'subtotal', 
+    ];
+
+    protected $casts = [
+        'price'    => 'decimal:2',
+        'subtotal' => 'decimal:2',
+        'quantity' => 'integer',
+    ];
+
+    public function serviceOrder(): BelongsTo
+    {
+        return $this->belongsTo(ServiceOrder::class);
+    }
+
+    // Relasi ke LabService — nullable karena service bisa dihapus,
+    // tapi data snapshot (service_name, price) tetap ada di tabel ini
+    public function labService(): BelongsTo
+    {
+        return $this->belongsTo(LabService::class);
+    }
+}
+
+
+=== FILE: app/Models/LabPortfolio.php ===
+<?php 
+
+namespace App\Models;
+ 
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage; // Tambahkan ini
+
+class LabPortfolio extends Model
+{
+    protected $table = 'lab_portfolio';
+ 
+    protected $fillable = [
+        'lab_id', 'title', 'image_url', 'category',
+        'photographer', 'taken_at', 'sort_order',
+    ];
+ 
+    // Tambahkan appends agar image_url_formatted muncul di JSON Inertia
+    protected $appends = ['image_url_formatted'];
+
+    protected $casts = [
+        'taken_at' => 'date',
+    ];
+
+    /**
+     * Membuat URL lengkap untuk foto portfolio.
+     */
+    public function getImageUrlFormattedAttribute(): ?string
+{
+    if (!$this->image_url) return null;
+
+    if (str_starts_with($this->image_url, 'http')) {
+        return $this->image_url;
+    }
+
+    // Bersihkan garis miring di depan path agar tidak double saat di-passing
+    $cleanPath = ltrim($this->image_url, '/');
+    
+    // Jika path-nya sudah mengandung kata 'storage', langsung bungkus dengan asset()
+    if (str_starts_with($cleanPath, 'storage/')) {
+        return asset($cleanPath);
+    }
+
+    return asset('storage/' . $cleanPath);
+}
+}
+
+=== FILE: app/Models/LabOffering.php ===
+<?php 
+namespace App\Models;
+ 
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
+ 
+class LabOffering extends Model
+{
+    use SoftDeletes;
+ 
+    protected $table = 'lab_services'; // tabel tetap lab_services
+ 
+    protected $fillable = [
+        'lab_id', 'name', 'description',
+        'price', 'duration_minutes', 'is_active',
+    ];
+ 
+    protected $casts = [
+        'is_active'        => 'boolean',
+        'price'            => 'integer',
+        'duration_minutes' => 'integer',
+    ];
+ 
+    public function lab(): BelongsTo
+    {
+        return $this->belongsTo(Lab::class);
+    }
+}
+
+=== FILE: app/Models/JasaPoto.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
+
+class JasaPhoto extends Model
+{
+    protected $fillable = [
+        'jasa_order_id',
+        'file_path',
+        'thumbnail_path',
+        'final_path',
+        'status',
+        'is_selected',
+        'is_downloaded',
+        'is_printed',
+        'sort_order',
+    ];
+
+    protected $casts = [
+        'is_selected'   => 'boolean',
+        'is_downloaded' => 'boolean',
+        'is_printed'    => 'boolean',
+    ];
+
+    protected $appends = [
+        'url',
+        'thumbnail_url',
+        'final_url',
+    ];
+
+    // ── Relationships ──────────────────────────────────────────────────────────
+
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(JasaOrder::class, 'jasa_order_id');
+    }
+
+    public function comments(): HasMany
+    {
+        return $this->hasMany(PhotoComment::class)->latest();
+    }
+
+    // ── Accessors ──────────────────────────────────────────────────────────────
+
+    public function getUrlAttribute(): ?string
+    {
+        if (!$this->file_path) return null;
+        return Storage::disk('public')->url($this->file_path);
+    }
+
+    public function getThumbnailUrlAttribute(): ?string
+    {
+        if ($this->thumbnail_path) {
+            return Storage::disk('public')->url($this->thumbnail_path);
+        }
+        // Fallback ke foto asli kalau thumbnail belum ada
+        return $this->url;
+    }
+
+    public function getFinalUrlAttribute(): ?string
+    {
+        if (!$this->final_path) return null;
+        return Storage::disk('public')->url($this->final_path);
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────────────
+
+    public function isRaw(): bool    { return $this->status === 'raw'; }
+    public function isFinal(): bool  { return $this->status === 'final'; }
+}
+
+=== FILE: app/Models/BookingItem.php ===
+<?php
+// app/Models/BookingItem.php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class BookingItem extends Model
+{
+    protected $fillable = [
+        'booking_id', 'type', 'lab_item_id', 'quantity', 'price',
+    ];
+
+    protected $casts = [
+        'price' => 'decimal:2',
+    ];
+
+    public function booking()
+    {
+        return $this->belongsTo(Booking::class);
+    }
+
+    public function labItem()
+    {
+        return $this->belongsTo(LabItem::class);
+    }
+}
+
+
+=== FILE: app/Models/Payment.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Payment extends Model
+{
+    protected $fillable = [
+        'service_order_id', 'payment_number', 'status',
+        'amount', 'snap_token', 'transaction_id',
+        'payment_type', 'midtrans_response', 'paid_at', 'expired_at',
+    ];
+
+    protected $casts = [
+        'amount'             => 'decimal:2',
+        'midtrans_response'  => 'array',
+        'paid_at'            => 'datetime',
+        'expired_at'         => 'datetime',
+    ];
+
+    public function serviceOrder(): BelongsTo
+    {
+        return $this->belongsTo(ServiceOrder::class);
+    }
+
+    public function isPaid(): bool    { return $this->status === 'paid'; }
+    public function isPending(): bool { return $this->status === 'pending'; }
+    public function isExpired(): bool { return $this->status === 'expired'; }
+}
+
+
+=== FILE: app/Models/LabItem.php ===
+<?php
+// app/Models/LabItem.php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class LabItem extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'lab_id', 'name', 'code', 'description', 'quantity', 'is_active',
+    ];
+
+    protected $casts = [
+        'is_active' => 'boolean',
+    ];
+
+    public function lab()
+    {
+        return $this->belongsTo(Lab::class);
+    }
+
+    public function bookingItems()
+    {
+        return $this->hasMany(BookingItem::class);
+    }
+
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+}
+
+
+=== FILE: app/Models/Lab.php ===
+<?php
+// app/Models/Lab.php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
+
+class Lab extends Model
+{
+    use HasFactory, SoftDeletes;
+
+    protected $fillable = [
+        'name',
+        'type',
+        'slug',
+        'code',
+        'description',
+        'image',
+        'logo',
+        'email',
+        'phone',
+        'address',
+        'is_active',
+    ];
+
+    protected $casts = [
+        'is_active' => 'boolean',
+    ];
+
+    protected $appends = ['image_url', 'logo_url'];
+
+    // ─── Boot: auto-generate slug dari name ───────────────────────
+    // Kenapa di boot? Agar konsisten, tidak perlu ingat di setiap
+    // tempat yang membuat Lab baru.
+    protected static function boot(): void
+    {
+        parent::boot();
+
+        static::creating(function (Lab $lab) {
+            if (empty($lab->slug)) {
+                $lab->slug = Str::slug($lab->name);
+            }
+        });
+    }
+
+    // ─── Relationships ─────────────────────────────────────────────
+
+    // Admin & member yang terdaftar di lab ini
+    public function users(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'lab_user')
+                    ->withPivot('role', 'joined_at')
+                    ->withTimestamps();
+    }
+
+    // Helper: hanya ambil admin lab ini
+    public function admins(): BelongsToMany
+    {
+        return $this->users()->wherePivot('role', 'lab_admin');
+    }
+
+    public function items()
+{
+    return $this->hasMany(LabItem::class);
+}
+
+public function schedules()
+{
+    return $this->hasMany(LabSchedule::class);
+}
+
+public function bookings()
+{
+    return $this->hasMany(Booking::class);
+}
+
+public function services(): HasMany
+    {
+        return $this->hasMany(LabService::class); // Ganti dari LabOffering menjadi LabService
+    }
+
+public function portfolio(): HasMany
+{
+    return $this->hasMany(LabPortfolio::class)->orderBy('sort_order');
+}
+ 
+public function equipment(): HasMany
+{
+    return $this->hasMany(LabEquipment::class);
+}
+    // Hanya lab yang aktif
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+
+   public function getImageUrlAttribute(): ?string
+{
+    if (!$this->image) return null;
+    $cleanPath = ltrim($this->image, '/');
+    if (str_starts_with($cleanPath, 'storage/')) {
+        return asset($cleanPath);
+    }
+    return asset('storage/' . $cleanPath);
+}
+
+public function getLogoUrlAttribute(): ?string
+{
+    if (!$this->logo) return null;
+    $cleanPath = ltrim($this->logo, '/');
+    if (str_starts_with($cleanPath, 'storage/')) {
+        return asset($cleanPath);
+    }
+    return asset('storage/' . $cleanPath);
+}
+}
+
+
+=== FILE: app/Models/PhotoComment.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class PhotoComment extends Model
+{
+    protected $fillable = [
+        'jasa_photo_id',
+        'user_id',
+        'comment_text',
+    ];
+
+    // ── Relationships ──────────────────────────────────────────────────────────
+
+    public function photo(): BelongsTo
+    {
+        return $this->belongsTo(JasaPhoto::class, 'jasa_photo_id');
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+}
+
+=== FILE: app/Models/User.php ===
+<?php
+// app/Models/User.php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Spatie\Permission\Traits\HasRoles;
+
+class User extends Authenticatable
+{
+    use HasFactory, Notifiable, SoftDeletes, HasRoles;
+
+    protected $fillable = [
+        'name',
+        'email',
+        'password',
+        'role',
+        'avatar',
+        'phone',
+        'is_active',
+        'rfid_uid',
+    ];
+
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    protected $casts = [
+        'email_verified_at' => 'datetime',
+        'password'          => 'hashed',
+        'is_active'         => 'boolean',
+    ];
+
+    // ─── Relationships ─────────────────────────────────────────────
+
+    public function labs(): BelongsToMany
+    {
+        return $this->belongsToMany(Lab::class, 'lab_user')
+                    ->withPivot('role', 'joined_at')
+                    ->withTimestamps();
+    }
+
+    // ─── Role Helpers ───────────────────────────────────────────────
+    // Kenapa helper method? Agar tidak scatter string literal 'super_admin'
+    // di mana-mana. Kalau mau rename role, cukup ubah di sini.
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->role === 'super_admin';
+    }
+
+    public function isLabAdmin(): bool
+    {
+        return $this->role === 'lab_admin';
+    }
+
+    public function isUser(): bool
+    {
+        return $this->role === 'user';
+    }
+    // Cek apakah user adalah admin di lab tertentu
+    public function isAdminOfLab(int $labId): bool
+    {
+        return $this->labs()
+                    ->wherePivot('lab_id', $labId)
+                    ->wherePivot('role', 'lab_admin')
+                    ->exists();
+    }
+
+    // Ambil semua lab di mana user adalah admin
+    public function adminLabs(): BelongsToMany
+    {
+        return $this->labs()->wherePivot('role', 'lab_admin');
+    }
+}
+
+
+=== FILE: app/Models/LabSchedule.php ===
+<?php
+// app/Models/LabSchedule.php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class LabSchedule extends Model
+{
+    protected $fillable = [
+        'lab_id', 'day_of_week', 'open_time', 'close_time', 'is_active',
+    ];
+
+    protected $casts = [
+        'is_active' => 'boolean',
+    ];
+
+    public function lab()
+    {
+        return $this->belongsTo(Lab::class);
+    }
+
+    // Helper: nama hari
+    public function getDayNameAttribute(): string
+    {
+        $days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        return $days[$this->day_of_week];
+    }
+}
+
+
+=== FILE: app/Models/JasaOrder.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
+
+class JasaOrder extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'service_order_id',
+        'user_id',
+        'lab_id',
+        'order_code',
+        'qr_token',
+        'status',
+        'total_snaps',
+        'select_limit',
+        'checked_in_at',
+        'shooting_at',
+        'completed_at',
+        'files_delete_at',
+    ];
+
+    protected $casts = [
+        'checked_in_at'   => 'datetime',
+        'shooting_at'     => 'datetime',
+        'completed_at'    => 'datetime',
+        'files_delete_at' => 'datetime',
+    ];
+
+    // ── Relationships ──────────────────────────────────────────────────────────
+
+    public function serviceOrder(): BelongsTo
+    {
+        return $this->belongsTo(ServiceOrder::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function lab(): BelongsTo
+    {
+        return $this->belongsTo(Lab::class);
+    }
+
+    public function photos(): HasMany
+    {
+        return $this->hasMany(JasaPhoto::class)->orderBy('sort_order');
+    }
+
+    // ── Scopes ─────────────────────────────────────────────────────────────────
+
+    public function selectedPhotos(): HasMany
+    {
+        return $this->photos()->where('is_selected', true);
+    }
+
+    public function rawPhotos(): HasMany
+    {
+        return $this->photos()->where('status', 'raw');
+    }
+
+    // ── Status helpers ─────────────────────────────────────────────────────────
+
+    public function isPending(): bool    { return $this->status === 'pending'; }
+    public function isPaid(): bool       { return $this->status === 'paid'; }
+    public function isCheckedIn(): bool  { return $this->status === 'checked_in'; }
+    public function isShooting(): bool   { return $this->status === 'shooting'; }
+    public function isUploading(): bool  { return $this->status === 'uploading'; }
+    public function isSelecting(): bool  { return $this->status === 'selecting'; }
+    public function isEditing(): bool    { return $this->status === 'editing'; }
+    public function isCompleted(): bool  { return $this->status === 'completed'; }
+    public function isCancelled(): bool  { return $this->status === 'cancelled'; }
+
+    // ── Business logic ─────────────────────────────────────────────────────────
+
+    public function canSelectMore(): bool
+    {
+        return $this->selectedPhotos()->count() < $this->select_limit;
+    }
+
+    public function selectedCount(): int
+    {
+        return $this->selectedPhotos()->count();
+    }
+
+    public function isFilesExpired(): bool
+    {
+        return $this->files_delete_at && now()->isAfter($this->files_delete_at);
+    }
+
+    public function generateQrToken(): string
+    {
+        $token = Str::random(40);
+        $this->update(['qr_token' => $token]);
+        return $token;
+    }
+
+    public function generateOrderCode(): string
+    {
+        return 'JO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
+    }
+}
+
+=== FILE: app/Http/Requests/User/UpdateUserRoleRequest.php ===
+<?php
+// app/Http/Requests/User/UpdateUserRoleRequest.php
+
+namespace App\Http\Requests\User;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class UpdateUserRoleRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rules(): array
+    {
+        return [
+            'role' => ['required', 'in:lab_admin,user'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'role.required' => 'Role wajib dipilih.',
+            'role.in'       => 'Role tidak valid.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/User/InviteUserRequest.php ===
+<?php
+// app/Http/Requests/User/InviteUserRequest.php
+
+namespace App\Http\Requests\User;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class InviteUserRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name'  => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255'],
+            'role'  => ['required', 'in:lab_admin,user'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'name.required'  => 'Nama wajib diisi.',
+            'email.required' => 'Email wajib diisi.',
+            'email.email'    => 'Format email tidak valid.',
+            'role.required'  => 'Role wajib dipilih.',
+            'role.in'        => 'Role tidak valid.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/LabAdmin/StoreLabServiceRequest.php ===
+<?php
+
+namespace App\Http\Requests\LabAdmin;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreLabServiceRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return auth()->user()->isLabAdmin();
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name'          => ['required', 'string', 'max:255'],
+            'description'   => ['nullable', 'string'],
+            'type'          => ['required', 'in:sewa,jasa'],
+
+            // Sewa: wajib price_per_day & stock
+            'price_per_day' => ['required_if:type,sewa', 'nullable', 'numeric', 'min:0'],
+            'stock'         => ['required_if:type,sewa', 'nullable', 'integer', 'min:1'],
+
+            // Jasa: price opsional
+            'price'         => ['nullable', 'numeric', 'min:0'],
+
+            // Jasa: external link opsional
+            'external_link' => ['nullable', 'url', 'max:500'],
+
+            'image'         => ['nullable', 'image', 'max:2048'],
+            'is_active'     => ['boolean'],
+
+            // ── TAMBAHKAN VALIDASI FIELD BARU DI SINI ──
+            'duration'      => ['nullable', 'string', 'max:255'],
+            'session_count' => ['nullable', 'integer', 'min:0'],
+            'notes'         => ['nullable', 'string'],
+            'equipment'     => ['nullable', 'string'], // Diterima sebagai string JSON dari form-data
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'type.required'             => 'Tipe layanan wajib dipilih.',
+            'type.in'                   => 'Tipe layanan harus Sewa atau Jasa.',
+            'price_per_day.required_if' => 'Harga per hari wajib diisi untuk layanan sewa.',
+            'stock.required_if'         => 'Stok wajib diisi untuk layanan sewa.',
+            'external_link.url'         => 'Format URL tidak valid.',
+            'image.image'               => 'File harus berupa gambar.',
+            'image.max'                 => 'Ukuran gambar maksimal 2MB.',
+        ];
+    }
+}
+
+=== FILE: app/Http/Requests/LabAdmin/UpdateLabServiceRequest.php ===
+<?php
+
+namespace App\Http\Requests\LabAdmin;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class UpdateLabServiceRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return auth()->user()->isLabAdmin();
+    }
+
+    public function rules(): array
+    {
+        return (new StoreLabServiceRequest())->rules();
+    }
+
+    public function messages(): array
+    {
+        return (new StoreLabServiceRequest())->messages();
+    }
+}
+
+
+=== FILE: app/Http/Requests/LabAdmin/UpdateOrderStatusRequest.php ===
+<?php
+
+namespace App\Http\Requests\LabAdmin;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+class UpdateOrderStatusRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return auth()->user()->isLabAdmin();
+    }
+
+    public function rules(): array
+    {
+        return [
+            'status' => [
+                'required',
+                Rule::in(['processing', 'completed', 'cancelled']),
+                // Lab admin hanya boleh set ke 3 status ini
+                // 'paid' diset otomatis oleh webhook Midtrans
+            ],
+            'lab_notes' => ['nullable', 'string', 'max:1000'],
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/Booking/StoreBookingRequest.php ===
+<?php
+// app/Http/Requests/Booking/StoreBookingRequest.php
+
+namespace App\Http\Requests\Booking;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreBookingRequest extends FormRequest
+{
+    public function authorize(): bool { return true; }
+
+    public function rules(): array
+    {
+        return [
+            'date'                      => ['required', 'date', 'after_or_equal:today'],
+            'start_time'                => ['required', 'date_format:H:i'],
+            'end_time'                  => ['required', 'date_format:H:i', 'after:start_time'],
+            'type'                      => ['required', 'in:free,paid'],
+            'purpose'                   => ['required', 'string', 'max:255'],
+            'notes'                     => ['nullable', 'string'],
+            'items'                     => ['nullable', 'array'],
+            'items.*.lab_item_id'       => ['required_with:items', 'exists:lab_items,id'],
+            'items.*.quantity'          => ['required_with:items', 'integer', 'min:1'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'date.required'       => 'Tanggal wajib diisi.',
+            'date.after_or_equal' => 'Tanggal tidak boleh kurang dari hari ini.',
+            'start_time.required' => 'Jam mulai wajib diisi.',
+            'end_time.required'   => 'Jam selesai wajib diisi.',
+            'end_time.after'      => 'Jam selesai harus setelah jam mulai.',
+            'type.required'       => 'Tipe booking wajib dipilih.',
+            'purpose.required'    => 'Keperluan wajib diisi.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/Booking/RejectBookingRequest.php ===
+<?php
+// app/Http/Requests/Booking/RejectBookingRequest.php
+
+namespace App\Http\Requests\Booking;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class RejectBookingRequest extends FormRequest
+{
+    public function authorize(): bool { return true; }
+
+    public function rules(): array
+    {
+        return [
+            'reason' => ['required', 'string', 'max:500'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'reason.required' => 'Alasan penolakan wajib diisi.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/ServiceOrder/StoreServiceOrderRequest.php ===
+<?php
+
+namespace App\Http\Requests\ServiceOrder;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreServiceOrderRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return auth()->check();
+    }
+
+    public function rules(): array
+    {
+        return [
+            'items'                     => ['required', 'array', 'min:1'],
+            'items.*.lab_service_id'    => ['required', 'integer', 'exists:lab_services,id'],
+            'items.*.quantity'          => ['required', 'integer', 'min:1', 'max:100'],
+            'items.*.days'              => ['nullable', 'integer', 'min:1', 'max:365'],
+            'notes'                     => ['nullable', 'string', 'max:500'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'items.required'                => 'Pilih minimal satu layanan.',
+            'items.*.lab_service_id.exists' => 'Layanan tidak ditemukan.',
+            'items.*.quantity.min'          => 'Jumlah minimal 1.',
+            'items.*.days.min'              => 'Jumlah hari minimal 1.',
+            'items.*.days.max'              => 'Jumlah hari maksimal 365.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/Lab/UpdateLabRequest.php ===
+<?php
+// app/Http/Requests/Lab/UpdateLabRequest.php
+
+namespace App\Http\Requests\Lab;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class UpdateLabRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user()->hasRole('super_admin');
+    }
+
+    public function rules(): array
+{
+    return [
+        'name'          => 'required|string|max:255',
+        'description'   => 'nullable|string',
+        'type'          => 'required|in:jasa,sewa',
+        'price'         => 'nullable|numeric|min:0',
+        'price_per_day' => 'nullable|numeric|min:0',
+        'stock'         => 'nullable|integer|min:0',
+        'external_link' => 'nullable|url|max:255',
+        'image'         => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+        'is_active'     => 'boolean',
+        
+        // --- TAMBAHKAN BAGIAN INI AGAR DATA TIDAK DIBUANG ---
+        'duration'      => 'nullable|string|max:100',
+        'session_count' => 'nullable|integer|min:1',
+        'notes'         => 'nullable|string',
+        'equipment'     => 'nullable|array',
+        'equipment.*'   => 'string', // Memastikan isi array equipment berupa teks
+    ];
+}
+
+    public function messages(): array
+    {
+        return [
+            'name.required' => 'Nama lab wajib diisi.',
+            'code.required' => 'Kode lab wajib diisi.',
+            'code.unique'   => 'Kode lab sudah digunakan.',
+            'logo.image'    => 'File harus berupa gambar.',
+            'logo.max'      => 'Ukuran logo maksimal 2MB.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/Lab/StoreLabRequest.php ===
+<?php
+// app/Http/Requests/Lab/StoreLabRequest.php
+
+namespace App\Http\Requests\Lab;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreLabRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        // Hanya super_admin yang bisa lewat middleware,
+        // tapi double-check tidak ada salahnya
+        return $this->user()->isSuperAdmin();
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name'        => ['required', 'string', 'max:255'],
+            'code'        => ['required', 'string', 'max:50', 'unique:labs,code'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'image'       => ['nullable', 'image', 'mimes:jpeg,png,jpg', 'max:2048'],// Maksimal 2MB
+            'email'       => ['nullable', 'email', 'max:255'],
+            'phone'       => ['nullable', 'string', 'max:20'],
+            'address'     => ['nullable', 'string', 'max:500'],
+            'logo'        => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'name.required' => 'Nama lab wajib diisi.',
+            'code.required' => 'Kode lab wajib diisi.',
+            'code.unique'   => 'Kode lab sudah digunakan.',
+            'logo.image'    => 'File harus berupa gambar.',
+            'logo.max'      => 'Ukuran logo maksimal 2MB.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/Auth/LoginRequest.php ===
+<?php
+
+namespace App\Http\Requests\Auth;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class LoginRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rules(): array
+    {
+        return [
+            'email'    => ['required', 'email'],
+            'password' => ['required', 'string'],
+            'remember' => ['boolean'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'email.required'    => 'Email wajib diisi.',
+            'email.email'       => 'Format email tidak valid.',
+            'password.required' => 'Password wajib diisi.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Requests/Auth/RegisterRequest.php ===
+<?php
+
+namespace App\Http\Requests\Auth;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rules\Password;
+
+class RegisterRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name'     => ['required', 'string', 'max:255'],
+            'email'    => ['required', 'email', 'unique:users,email'],
+            'password' => ['required', 'confirmed', Password::min(8)],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'name.required'      => 'Nama wajib diisi.',
+            'email.required'     => 'Email wajib diisi.',
+            'email.unique'       => 'Email sudah terdaftar.',
+            'password.required'  => 'Password wajib diisi.',
+            'password.confirmed' => 'Konfirmasi password tidak cocok.',
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Controllers/DashboardController.php ===
+<?php
+
+// app/Http/Controllers/DashboardController.php
+
+namespace App\Http\Controllers;
+
+use App\Models\Booking;
+use App\Models\Lab;
+use App\Models\Payment;
+use App\Models\ServiceOrder;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class DashboardController extends Controller
+{
+    public function index(): Response
+    {
+        $user = Auth::user();
+
+        return Inertia::render('Dashboard', [
+            'stats'          => $this->getStats($user),
+            'recentActivity' => $this->getRecentActivity($user),
+            'quickActions'   => $this->getQuickActions($user),
+            'schedules'      => $this->getSchedules($user),
+            'chart'          => $this->getChart($user),
+            'progress'       => $this->getProgress($user),
+            'ctaLink'        => $this->getCtaLink($user),
+            'ctaLabel'       => $this->getCtaLabel($user),
+            'roleLabel'      => $this->getRoleLabel($user),
+        ]);
+    }
+
+    // ─── Role label untuk hero banner ────────────────────────────────────────
+
+    private function getRoleLabel(User $user): string
+    {
+        if ($user->isSuperAdmin()) return 'Super Admin';
+        if ($user->isLabAdmin())   return 'Lab Admin';
+        return 'Pengguna';
+    }
+
+    // ─── Stats per role ───────────────────────────────────────────────────────
+
+    private function getStats(User $user): array
+    {
+        $now = Carbon::now();
+
+        // ── Lab Admin ──────────────────────────────────────────────
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+
+            $totalBooking = Booking::whereIn('lab_id', $labIds)->count();
+            $active       = Booking::whereIn('lab_id', $labIds)
+                ->whereIn('status', ['approved'])->count();
+            $pending      = ServiceOrder::whereIn('lab_id', $labIds)
+                ->where('status', 'pending')->count();
+            $completed    = ServiceOrder::whereIn('lab_id', $labIds)
+                ->where('status', 'completed')->count();
+
+            // Pemasukan bulan ini
+            $incomeMonth  = (float) Payment::where('status', 'paid')
+                ->whereMonth('paid_at', $now->month)
+                ->whereYear('paid_at', $now->year)
+                ->whereHas('serviceOrder', fn($q) =>
+                    $q->whereIn('lab_id', $labIds)
+                )
+                ->sum('amount');
+
+            // Pemasukan bulan lalu (untuk tren)
+            $incomePrev   = (float) Payment::where('status', 'paid')
+                ->whereMonth('paid_at', $now->copy()->subMonth()->month)
+                ->whereYear('paid_at', $now->copy()->subMonth()->year)
+                ->whereHas('serviceOrder', fn($q) =>
+                    $q->whereIn('lab_id', $labIds)
+                )
+                ->sum('amount');
+
+            $incomeGrowth = $incomePrev > 0
+                ? round(($incomeMonth - $incomePrev) / $incomePrev * 100)
+                : null;
+
+            return [
+                'totalBooking' => $totalBooking,
+                'active'       => $active,
+                'pending'      => $pending,
+                'completed'    => $completed,
+                'incomeMonth'  => $incomeMonth,
+                'incomeGrowth' => $incomeGrowth,
+                'labCount'     => $labIds->count(),
+                'memberCount'  => DB::table('lab_user')
+                    ->whereIn('lab_id', $labIds)
+                    ->distinct('user_id')
+                    ->count('user_id'),
+            ];
+        }
+
+        // ── User biasa ──────────────────────────────────────────────
+        $totalBooking = Booking::where('user_id', $user->id)->count();
+        $activeOrder  = ServiceOrder::where('user_id', $user->id)
+            ->whereNotIn('status', ['completed', 'cancelled'])
+            ->count();
+        $completed    = ServiceOrder::where('user_id', $user->id)
+            ->where('status', 'completed')
+            ->count();
+        $pending      = Booking::where('user_id', $user->id)
+            ->where('status', 'pending')
+            ->count();
+
+        return [
+            'totalBooking' => $totalBooking,
+            'active'       => $activeOrder,
+            'pending'      => $pending,
+            'completed'    => $completed,
+            'incomeMonth'  => null,
+            'incomeGrowth' => null,
+            'labCount'     => Lab::where('is_active', true)->count(),
+            'memberCount'  => null,
+        ];
+    }
+
+    // ─── Chart 6 bulan ────────────────────────────────────────────────────────
+
+    private function getChart(User $user): array
+    {
+        $now    = Carbon::now();
+        $months = collect(range(0, 5))
+            ->map(fn($i) => $now->copy()->subMonths(5 - $i));
+
+        $labels = $months
+            ->map(fn($m) => $m->locale('id')->isoFormat('MMM'))
+            ->values()
+            ->toArray();
+
+        // Lab Admin: booking masuk ke lab-nya per bulan
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+
+            $bookingData = $months->map(fn($m) =>
+                Booking::whereIn('lab_id', $labIds)
+                    ->whereMonth('created_at', $m->month)
+                    ->whereYear('created_at', $m->year)
+                    ->count()
+            )->values()->toArray();
+
+            $incomeData = $months->map(fn($m) =>
+                (float) Payment::where('status', 'paid')
+                    ->whereMonth('paid_at', $m->month)
+                    ->whereYear('paid_at', $m->year)
+                    ->whereHas('serviceOrder', fn($q) =>
+                        $q->whereIn('lab_id', $labIds)
+                    )
+                    ->sum('amount')
+            )->values()->toArray();
+
+            return [
+                'labels'  => $labels,
+                'data'    => $bookingData,      // primary line (existing prop)
+                'income'  => $incomeData,        // secondary line
+            ];
+        }
+
+        // User biasa: booking milik sendiri per bulan
+        $bookingData = $months->map(fn($m) =>
+            Booking::where('user_id', $user->id)
+                ->whereMonth('created_at', $m->month)
+                ->whereYear('created_at', $m->year)
+                ->count()
+        )->values()->toArray();
+
+        $orderData = $months->map(fn($m) =>
+            ServiceOrder::where('user_id', $user->id)
+                ->whereMonth('created_at', $m->month)
+                ->whereYear('created_at', $m->year)
+                ->count()
+        )->values()->toArray();
+
+        return [
+            'labels' => $labels,
+            'data'   => $bookingData,
+            'income' => $orderData,    // untuk user: dipakai sebagai "order" line
+        ];
+    }
+
+    // ─── Schedules / jadwal terdekat ─────────────────────────────────────────
+
+    private function getSchedules(User $user): array
+    {
+        // Lab Admin: booking di lab-nya yang upcoming
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+
+            return Booking::whereIn('lab_id', $labIds)
+                ->whereIn('status', ['pending', 'approved'])
+                ->where('date', '>=', today())
+                ->orderBy('date')
+                ->orderBy('start_time')
+                ->take(6)
+                ->get()
+                ->map(fn($b) => [
+                    'title'  => $b->title ?? ('Booking ' . $b->code),
+                    'date'   => Carbon::parse($b->date)->locale('id')->isoFormat('D MMM'),
+                    'time'   => Carbon::parse($b->start_time)->format('H:i')
+                        . ' – ' . Carbon::parse($b->end_time)->format('H:i'),
+                    'status' => $b->status,
+                    'lab'    => $b->lab?->name ?? '—',
+                ])
+                ->toArray();
+        }
+
+        // User biasa: booking milik sendiri yang upcoming
+        return Booking::where('user_id', $user->id)
+            ->whereIn('status', ['pending', 'approved'])
+            ->where('date', '>=', today())
+            ->orderBy('date')
+            ->take(5)
+            ->get()
+            ->map(fn($b) => [
+                'title'  => $b->title ?? ('Booking ' . $b->code),
+                'date'   => Carbon::parse($b->date)->locale('id')->isoFormat('D MMM'),
+                'time'   => Carbon::parse($b->start_time)->format('H:i')
+                    . ' – ' . Carbon::parse($b->end_time)->format('H:i'),
+                'status' => $b->status,
+                'lab'    => $b->lab?->name ?? '—',
+            ])
+            ->toArray();
+    }
+
+    // ─── Progress (persentase per status) ────────────────────────────────────
+
+    private function getProgress(User $user): array
+    {
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+            $total  = max(ServiceOrder::whereIn('lab_id', $labIds)->count(), 1);
+
+            return [
+                'completionPct' => round(
+                    ServiceOrder::whereIn('lab_id', $labIds)
+                        ->where('status', 'completed')->count() / $total * 100
+                ),
+                'activePct'  => round(
+                    ServiceOrder::whereIn('lab_id', $labIds)
+                        ->where('status', 'processing')->count() / $total * 100
+                ),
+                'pendingPct' => round(
+                    ServiceOrder::whereIn('lab_id', $labIds)
+                        ->where('status', 'pending')->count() / $total * 100
+                ),
+            ];
+        }
+
+        $total = max(
+            Booking::where('user_id', $user->id)->count() +
+            ServiceOrder::where('user_id', $user->id)->count(),
+            1
+        );
+
+        $completed = Booking::where('user_id', $user->id)->where('status', 'completed')->count()
+            + ServiceOrder::where('user_id', $user->id)->where('status', 'completed')->count();
+
+        $active = Booking::where('user_id', $user->id)->where('status', 'approved')->count()
+            + ServiceOrder::where('user_id', $user->id)->where('status', 'processing')->count();
+
+        $pending = Booking::where('user_id', $user->id)->where('status', 'pending')->count()
+            + ServiceOrder::where('user_id', $user->id)->where('status', 'pending')->count();
+
+        return [
+            'completionPct' => round($completed / $total * 100),
+            'activePct'     => round($active    / $total * 100),
+            'pendingPct'    => round($pending   / $total * 100),
+        ];
+    }
+
+    // ─── Recent Activity ──────────────────────────────────────────────────────
+
+    private function getRecentActivity(User $user): array
+    {
+        $activities = collect();
+
+        $bookingQuery = Booking::query()->with('lab')->latest('updated_at')->take(4);
+        $orderQuery   = ServiceOrder::query()->with('lab')->latest('updated_at')->take(4);
+
+        if ($user->isLabAdmin()) {
+            $labIds = $user->adminLabs()->pluck('labs.id');
+            $bookingQuery->whereIn('lab_id', $labIds);
+            $orderQuery->whereIn('lab_id', $labIds);
+        } elseif ($user->isUser()) {
+            $bookingQuery->where('user_id', $user->id);
+            $orderQuery->where('user_id', $user->id);
+        }
+
+        $bookingStatusMap = [
+            'approved'  => ['label' => 'Disetujui',  'status' => 'approved'],
+            'rejected'  => ['label' => 'Ditolak',    'status' => 'rejected'],
+            'cancelled' => ['label' => 'Dibatalkan', 'status' => 'cancel'],
+            'pending'   => ['label' => 'Menunggu',   'status' => 'pending'],
+            'completed' => ['label' => 'Selesai',    'status' => 'success'],
+        ];
+
+        $bookingQuery->get()->each(function ($b) use (&$activities, $bookingStatusMap) {
+            $map = $bookingStatusMap[$b->status] ?? ['label' => $b->status, 'status' => 'info'];
+            $activities->push([
+                'text'     => 'Booking ' . ($b->code ?? '#' . $b->id) . ' — ' . ($b->lab?->name ?? ''),
+                'time'     => $b->updated_at->diffForHumans(),
+                'status'   => $map['status'],
+                'sortedAt' => $b->updated_at->timestamp,
+            ]);
+        });
+
+        $orderStatusMap = [
+            'pending'    => ['label' => 'Menunggu',  'status' => 'pending'],
+            'paid'       => ['label' => 'Dibayar',   'status' => 'approved'],
+            'processing' => ['label' => 'Diproses',  'status' => 'active'],
+            'completed'  => ['label' => 'Selesai',   'status' => 'success'],
+            'cancelled'  => ['label' => 'Dibatalkan','status' => 'cancel'],
+        ];
+
+        $orderQuery->get()->each(function ($o) use (&$activities, $orderStatusMap) {
+            $map = $orderStatusMap[$o->status] ?? ['label' => $o->status, 'status' => 'info'];
+            $activities->push([
+                'text'     => 'Order ' . ($o->order_number ?? '#' . $o->id) . ' — ' . ($o->lab?->name ?? ''),
+                'time'     => $o->updated_at->diffForHumans(),
+                'status'   => $map['status'],
+                'sortedAt' => $o->updated_at->timestamp,
+            ]);
+        });
+
+        return $activities
+            ->sortByDesc('sortedAt')
+            ->take(6)
+            ->values()
+            ->map(fn($a) => collect($a)->except('sortedAt')->toArray())
+            ->toArray();
+    }
+
+    // ─── Quick Actions ────────────────────────────────────────────────────────
+
+    private function getQuickActions(User $user): array
+    {
+        if ($user->isLabAdmin()) {
+            return [
+                ['label' => 'Kelola Booking', 'desc' => 'Approve / tolak booking', 'href' => '/admin/bookings', 'icon' => 'calendar'],
+                ['label' => 'Order Masuk',    'desc' => 'Proses order layanan',    'href' => '/admin/orders',   'icon' => 'clipboard'],
+                ['label' => 'Anggota Lab',    'desc' => 'Kelola anggota lab',      'href' => '/admin/members',  'icon' => 'users'],
+            ];
+        }
+
+        return [
+            ['label' => 'Booking Lab',  'desc' => 'Buat booking baru',        'href' => '/booking',     'icon' => 'calendar-plus'],
+            ['label' => 'Jelajahi Lab', 'desc' => 'Temukan lab & layanan',    'href' => '/labs',        'icon' => 'search'],
+            ['label' => 'Order Saya',   'desc' => 'Lihat status order',       'href' => '/orders/my',   'icon' => 'package'],
+            ['label' => 'Booking Saya', 'desc' => 'Riwayat & status booking', 'href' => '/my-bookings', 'icon' => 'bookmark'],
+        ];
+    }
+
+    // ─── CTA ─────────────────────────────────────────────────────────────────
+
+    private function getCtaLink(User $user): string
+    {
+        if ($user->isLabAdmin()) return '/admin/orders';
+        return '/booking';
+    }
+
+    private function getCtaLabel(User $user): string
+    {
+        if ($user->isLabAdmin()) return 'Lihat Semua Order';
+        return 'Booking Sekarang';
+    }
+}
+
+=== FILE: app/Http/Controllers/SuperAdmin/DashboardController.php ===
+<?php
+namespace App\Http\Controllers\SuperAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Booking;
+use App\Models\Lab;
+use App\Models\Payment;
+use App\Models\ServiceOrder;
+use App\Models\User;
+use Carbon\Carbon;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class DashboardController extends Controller
+{
+    public function index(): Response
+    {
+        $now  = Carbon::now();
+        $prev = $now->copy()->subMonth();
+
+        // ── Stat cards ─────────────────────────────────────────────
+        $incomeMonth = Payment::where('status', 'paid')
+            ->whereMonth('paid_at', $now->month)
+            ->whereYear('paid_at', $now->year)
+            ->sum('amount');
+
+        $incomePrev = Payment::where('status', 'paid')
+            ->whereMonth('paid_at', $prev->month)
+            ->whereYear('paid_at', $prev->year)
+            ->sum('amount');
+
+        $stats = [
+            'total_labs'    => Lab::count(),
+            'active_labs'   => Lab::where('is_active', true)->count(),
+            'total_users'   => User::where('role', '!=', 'super_admin')->count(),
+            'income_month'  => (float) $incomeMonth,
+            'income_prev'   => (float) $incomePrev,
+            // Booking aktif bulan ini (dari tabel bookings)
+            'booking_month' => Booking::whereMonth('created_at', $now->month)
+                ->whereYear('created_at', $now->year)
+                ->count(),
+        ];
+
+        // ── Tren 6 bulan: booking (Booking) + pemasukan (Payment) ──
+        $months = collect(range(0, 5))
+            ->map(fn($i) => $now->copy()->subMonths(5 - $i));
+
+        $trend = [
+            'labels'  => $months->map(fn($m) => $m->locale('id')->isoFormat('MMM'))->values(),
+            'booking' => $months->map(fn($m) =>
+                Booking::whereMonth('created_at', $m->month)
+                    ->whereYear('created_at', $m->year)
+                    ->count()
+            )->values(),
+            'income'  => $months->map(fn($m) =>
+                (float) Payment::where('status', 'paid')
+                    ->whereMonth('paid_at', $m->month)
+                    ->whereYear('paid_at', $m->year)
+                    ->sum('amount')
+            )->values(),
+        ];
+
+        // ── Lab terpopuler (by Booking count) ──────────────────────
+        $topLab = Lab::withCount('bookings')
+            ->orderByDesc('bookings_count')
+            ->first();
+
+        $maxBookings = $topLab?->bookings_count ?? 1;
+
+        $popularLabs = Lab::withCount('bookings')
+            ->orderByDesc('bookings_count')
+            ->take(6)
+            ->get()
+            ->map(fn($lab) => [
+                'name'  => $lab->name,
+                'count' => $lab->bookings_count,
+                'pct'   => $maxBookings > 0
+                    ? round($lab->bookings_count / $maxBookings * 100)
+                    : 0,
+            ])
+            ->values();
+
+        // ── Pemasukan per Lab bulan ini (via ServiceOrder → Payment) ─
+        $incomePerLab = Lab::query()
+            ->get()
+            ->map(function (Lab $lab) use ($now, $prev) {
+                // Pemasukan bulan ini
+                $current = (float) Payment::where('status', 'paid')
+                    ->whereMonth('paid_at', $now->month)
+                    ->whereYear('paid_at', $now->year)
+                    ->whereHas('serviceOrder', fn($q) => $q->where('lab_id', $lab->id))
+                    ->sum('amount');
+
+                // Pemasukan bulan lalu (untuk hitung tren %)
+                $previous = (float) Payment::where('status', 'paid')
+                    ->whereMonth('paid_at', $prev->month)
+                    ->whereYear('paid_at', $prev->year)
+                    ->whereHas('serviceOrder', fn($q) => $q->where('lab_id', $lab->id))
+                    ->sum('amount');
+
+                $trend = $previous > 0
+                    ? round(($current - $previous) / $previous * 100)
+                    : null;
+
+                // Jumlah order selesai bulan ini
+                $count = ServiceOrder::where('lab_id', $lab->id)
+                    ->where('status', 'completed')
+                    ->whereMonth('completed_at', $now->month)
+                    ->whereYear('completed_at', $now->year)
+                    ->count();
+
+                return [
+                    'name'  => $lab->name,
+                    'total' => $current,
+                    'count' => $count,
+                    'trend' => $trend,
+                ];
+            })
+            ->filter(fn($l) => $l['total'] > 0)   // hanya lab yang ada pemasukannya
+            ->sortByDesc('total')
+            ->values()
+            ->take(6);
+
+        // ── Status pembayaran keseluruhan ──────────────────────────
+        $paymentStatus = [
+            'paid'    => Payment::where('status', 'paid')->count(),
+            'pending' => Payment::where('status', 'pending')->count(),
+            'expired' => Payment::where('status', 'expired')->count(),
+        ];
+
+        return Inertia::render('SuperAdmin/Dashboard', compact(
+            'stats', 'trend', 'popularLabs', 'incomePerLab', 'paymentStatus'
+        ));
+    }
+}
+
+=== FILE: app/Http/Controllers/SuperAdmin/LabController.php ===
+<?php
+// app/Http/Controllers/SuperAdmin/LabController.php
+
+namespace App\Http\Controllers\SuperAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Lab\StoreLabRequest;
+use App\Http\Requests\Lab\UpdateLabRequest;
+use App\Models\Lab;
+use App\Services\LabService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class LabController extends Controller
+{
+    public function __construct(
+        private readonly LabService $labService
+    ) {}
+
+    public function index(Request $request): Response
+    {
+        $labs = $this->labService->getPaginated(
+            $request->only('search', 'is_active')
+        );
+
+        return Inertia::render('SuperAdmin/Labs/Index', [
+            'labs'    => $labs,
+            'filters' => $request->only('search', 'is_active'),
+        ]);
+    }
+
+    public function create(): Response
+    {
+        return Inertia::render('SuperAdmin/Labs/Create');
+    }
+
+    public function show(Lab $lab): Response
+{
+    $props = $this->labService->getForShow($lab);
+ 
+    // SuperAdmin selalu bisa manage semua lab
+    // Jika nanti ada role Lab Admin, sesuaikan logika ini
+    $props['canManage'] = true;
+ 
+    return Inertia::render('SuperAdmin/Labs/Show', $props);
+}
+
+    public function store(StoreLabRequest $request): RedirectResponse
+    {
+        // Asumsi: Proses upload gambar untuk Create sudah di-handle di dalam LabService
+        $this->labService->create($request->validated());
+
+        return redirect()
+            ->route('super-admin.labs.index')
+            ->with('success', 'Lab berhasil dibuat.');
+    }
+
+    public function edit(Lab $lab): Response
+    {
+        // 🔥 HAPUS $this->authorize('update', $lab); agar tidak 403 Forbidden.
+        // Keamanan sudah dijaga oleh Middleware Super Admin.
+
+        return Inertia::render('SuperAdmin/Labs/Edit', [
+            'lab' => $lab,
+        ]);
+    }
+
+    public function update(UpdateLabRequest $request, Lab $lab): RedirectResponse
+    {
+        // 1. Ambil data yang sudah divalidasi
+        $data = $request->validated();
+
+        // 2. Jika form mengirimkan file, masukkan manual ke array $data
+        // (Ini penting karena Axios/Inertia kadang tidak otomatis memasukkan file 
+        // ke dalam request->validated() saat methodnya adalah PUT/PATCH)
+        if ($request->hasFile('image')) {
+            $data['image'] = $request->file('image');
+        }
+
+        // 3. Lempar semuanya ke Service
+        $this->labService->update($lab, $data);
+
+        return redirect()
+            ->route('super-admin.labs.index')
+            ->with('success', 'Lab berhasil diperbarui.');
+    }
+
+    /**
+     * Toggle aktif/nonaktif — tidak pakai destroy() (hard delete).
+     */
+    public function toggleActive(Lab $lab): RedirectResponse
+    {
+        $this->labService->toggleActive($lab);
+
+        $status = $lab->fresh()->is_active ? 'diaktifkan' : 'dinonaktifkan';
+
+        return back()->with('success', "Lab berhasil {$status}.");
+    }
+}
+
+=== FILE: app/Http/Controllers/SuperAdmin/UserController.php ===
+<?php
+
+namespace App\Http\Controllers\SuperAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Lab;
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+Use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Inertia\Response;
+
+
+class UserController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        $users = User::query()
+            ->with('labs')
+            ->where('role', '!=', 'super_admin')
+            ->when(
+                $request->search,
+                fn($q) => $q->where('name', 'like', "%{$request->search}%")
+                            ->orWhere('email', 'like', "%{$request->search}%")
+            )
+            ->when(
+                $request->lab_id,
+                fn($q) => $q->whereHas('labs', fn($q) => $q->where('labs.id', $request->lab_id))
+            )
+            ->when($request->status === 'active',   fn($q) => $q->where('is_active', true))
+            ->when($request->status === 'inactive', fn($q) => $q->where('is_active', false))
+            ->latest()
+            ->paginate(10)
+            ->withQueryString();
+
+        return Inertia::render('SuperAdmin/Users/Index', [
+            'users'   => $users,
+            'labs'    => Lab::active()->select('id', 'name')->get(),
+            'filters' => $request->only('search', 'lab_id', 'status'),
+            'stats'   => [
+                'total'    => User::where('role', '!=', 'super_admin')->count(),
+                'active'   => User::where('role', '!=', 'super_admin')->where('is_active', true)->count(),
+                'inactive' => User::where('role', '!=', 'super_admin')->where('is_active', false)->count(),
+            ],
+        ]);
+    }
+
+    public function toggleActive(User $user): RedirectResponse
+    {
+        if ($user->isSuperAdmin()) abort(403);
+
+        $user->update(['is_active' => ! $user->is_active]);
+
+        return back()->with('success', 'Status user berhasil diperbarui.');
+    }
+
+    public function updateRole(Request $request, User $user): RedirectResponse
+    {
+        if ($user->isSuperAdmin()) abort(403);
+
+        $request->validate([
+            'role'      => ['required', 'in:user,lab_admin'],
+            'lab_ids'   => ['nullable', 'array'],
+            'lab_ids.*' => ['exists:labs,id'],
+        ]);
+
+        $user->update(['role' => $request->role]);
+
+        if ($request->role === 'lab_admin') {
+            $syncData = collect($request->lab_ids ?? [])
+                ->mapWithKeys(fn($labId) => [
+                    $labId => ['role' => 'lab_admin', 'joined_at' => now()]
+                ])
+                ->toArray();
+
+            $user->labs()->sync($syncData);
+        } else {
+            $user->labs()->detach();
+        }
+
+        // Hapus session user yang di-edit agar
+        // ia harus login ulang dengan role baru
+        DB::table('sessions')
+        ->where('user_id', $user->id)
+        ->delete();
+
+        return back()->with('success', 'Role user berhasil diperbarui.');
+    }
+
+    public function destroy(User $user): RedirectResponse
+{
+    if ($user->isSuperAdmin()) abort(403);
+
+    // Lepas semua relasi lab sebelum hapus
+    $user->labs()->detach();
+
+    // Hapus session aktif user ini
+    DB::table('sessions')->where('user_id', $user->id)->delete();
+
+    // Soft delete — data tidak hilang permanen
+    $user->delete();
+
+    return back()->with('success', 'User berhasil dihapus.');
+}
+}
+
+
+=== FILE: app/Http/Controllers/User/BookingController.php ===
+<?php
+// app/Http/Controllers/User/BookingController.php
+
+namespace App\Http\Controllers\User;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Booking\StoreBookingRequest;
+use App\Models\Lab;
+use App\Services\BookingService;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use App\Models\Booking;
+use App\Models\LabPortfolio;
+
+class BookingController extends Controller
+{
+    public function __construct(protected BookingService $bookingService) {}
+
+    // Halaman pilih lab
+    public function index()
+    {
+        $labs = Lab::orderBy('name')->get(['id', 'name', 'slug', 'description', 'image']);
+
+        return Inertia::render('User/Booking/Index', [
+            'labs' => $labs,
+        ]);
+    }
+
+    public function show(Lab $lab)
+    {
+        // 1. Tetap ambil data jadwal booking yang sudah di-approve (untuk kalender mahasiswa)
+        $bookings = Booking::where('lab_id', $lab->id)
+            ->where('status', 'approved')
+            ->with('user')
+            ->get()
+            ->map(fn($b) => [
+                'id'         => $b->id,
+                'date'       => $b->date->format('Y-m-d'),
+                'start_time' => $b->start_time,
+                'end_time'   => $b->end_time,
+                'purpose'    => $b->purpose,
+                'type'       => $b->type,
+                'user'       => ['name' => $b->user?->name],
+            ]);
+
+        // 2. Ambil data lengkap lab (Services, Portfolio, Equipment) lewat LabService
+        $props = app(\App\Services\LabService::class)->getForShow($lab);
+
+        // 3. Tambahkan data bookings dan flag canManage ke array props
+        $props['bookings'] = $bookings;
+        $props['canManage'] = false; // Mahasiswa/User biasa tidak bisa edit lab
+
+        $props['portfolio'] = LabPortfolio::where('lab_id', $lab->id)->latest()->get();
+
+        // 4. Render ke view yang benar (resources/js/Pages/Labs/Show.vue)
+        return Inertia::render('Labs/Show', $props);
+    }
+
+    // Halaman form booking (pilih slot + isi detail)
+    public function create(Request $request, Lab $lab)
+    {
+        $date      = $request->get('date', now()->toDateString());
+        $items     = $lab->items()->active()->get(['id', 'name', 'code', 'quantity']);
+        $bookedSlots = $this->bookingService->getBookedSlots($lab, $date);
+
+        return Inertia::render('User/Booking/Create', [
+            'lab'         => $lab,
+            'date'        => $date,
+            'labItems'    => $items,
+            'bookedSlots' => $bookedSlots,
+        ]);
+    }
+
+    // Submit booking
+    public function store(StoreBookingRequest $request, Lab $lab)
+    {
+        $slot = $this->bookingService->isSlotAvailable(
+            $lab,
+            $request->date,
+            $request->start_time,
+            $request->end_time
+        );
+
+        if (!$slot) {
+            return back()->withErrors([
+                'start_time' => 'Slot waktu ini sudah dibooking. Silakan pilih jam lain.',
+            ]);
+        }
+
+        $this->bookingService->create($lab, auth()->user(), $request->validated());
+
+        return redirect()
+            ->route('bookings.my')
+            ->with('success', 'Booking berhasil diajukan! Menunggu persetujuan admin.');
+    }
+
+    // Riwayat booking milik user
+    public function my(Request $request)
+    {
+        $bookings = $this->bookingService->getPaginatedByUser(
+            auth()->user(),
+            $request->only('status')
+        );
+
+        return Inertia::render('User/Booking/My', [
+            'bookings' => $bookings,
+            'filters'  => $request->only('status'),
+        ]);
+    }
+
+    // Cancel booking
+    public function cancel(Lab $lab, \App\Models\Booking $booking)
+    {
+        abort_if($booking->user_id !== auth()->id(), 403);
+        abort_if(!$booking->isPending(), 403, 'Hanya booking pending yang bisa dibatalkan.');
+
+        $this->bookingService->cancel($booking);
+
+        return back()->with('success', 'Booking berhasil dibatalkan.');
+    }
+}
+
+
+=== FILE: app/Http/Controllers/User/PaymentController.php ===
+<?php
+
+namespace App\Http\Controllers\User;
+
+use App\Http\Controllers\Controller;
+use App\Services\PaymentService;
+use Illuminate\Http\Request;
+
+class PaymentController extends Controller
+{
+    /**
+     * POST /webhook/midtrans
+     * Endpoint ini dipanggil oleh server Midtrans — bukan oleh user.
+     * Harus dikecualikan dari CSRF middleware.
+     */
+    public function webhook(Request $request, PaymentService $paymentService)
+    {
+        try {
+            $paymentService->handleWebhook($request->all());
+            return response()->json(['status' => 'ok']);
+        } catch (\Exception $e) {
+            // Log error tapi tetap return 200 supaya Midtrans tidak retry
+            \Log::error('Midtrans webhook error: ' . $e->getMessage(), [
+                'payload' => $request->all(),
+            ]);
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 400);
+        }
+    }
+}
+
+
+=== FILE: app/Http/Controllers/User/ServiceOrderController.php ===
+<?php
+
+namespace App\Http\Controllers\User;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\ServiceOrder\StoreServiceOrderRequest;
+use App\Models\Lab;
+use App\Models\ServiceOrder;
+use App\Services\PaymentService;
+use App\Services\ServiceOrderService;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Http\Request;
+use App\Models\LabService;
+
+class ServiceOrderController extends Controller
+{
+    use AuthorizesRequests;
+
+    public function __construct(
+        private ServiceOrderService $orderService,
+        private PaymentService $paymentService,
+    ) {}
+
+    /**
+     * GET /labs/{lab}/services
+     */
+    public function browseServices(Lab $lab, Request $request)
+    {
+        $paginator = $this->orderService->getLabServices($lab, $request->only('search'));
+
+        $services = [
+            'data'  => $paginator->items(),
+            'links' => $paginator->linkCollection()->toArray(),
+            'meta'  => [
+                'current_page' => $paginator->currentPage(),
+                'from'         => $paginator->firstItem(),
+                'to'           => $paginator->lastItem(),
+                'total'        => $paginator->total(),
+                'last_page'    => $paginator->lastPage(),
+                'per_page'     => $paginator->perPage(),
+            ],
+        ];
+
+        return inertia('User/Services/Index', [
+            'lab'      => $lab,
+            'services' => $services,
+            'filters'  => $request->only('search'),
+        ]);
+    }
+
+    /**
+     * GET /labs/{lab}/services/{service}
+     */
+    public function showService(Lab $lab, \App\Models\LabService $service)
+    {
+        if ($service->lab_id !== $lab->id) {
+            abort(404);
+        }
+
+        return inertia('User/Services/ServiceDetail', [
+            'lab' => $lab,
+            'service' => $service,
+        ]);
+    }
+
+    /**
+     * POST /labs/{lab}/orders
+     */
+public function store(StoreServiceOrderRequest $request, Lab $lab = null)
+{
+    // Jika lab tidak diberikan (dari cart), kita ambil lab dari service pertama
+    $items = $request->input('items');
+    if (!$lab && !empty($items)) {
+        $firstService = LabService::find($items[0]['lab_service_id']);
+        if ($firstService) {
+            $lab = $firstService->lab;
+        }
+    }
+    if (!$lab) {
+        return back()->withErrors(['lab' => 'Lab tidak ditemukan']);
+    }
+
+    // Tidak perlu update lagi, sudah di-set di ServiceOrderService
+    return redirect()->route('orders.show', $order->id);
+}
+
+    /**
+     * GET /orders/my
+     */
+    public function myOrders(Request $request)
+    {
+        $paginator = ServiceOrder::with(['lab', 'items', 'payment'])
+            ->where('user_id', auth()->id())
+            ->when($request->status, fn($q, $s) => $q->where('status', $s))
+            ->latest()
+            ->paginate(10)
+            ->withQueryString();
+
+        $orders = [
+            'data'  => $paginator->items(),
+            'links' => $paginator->linkCollection()->toArray(),
+            'meta'  => [
+                'current_page' => $paginator->currentPage(),
+                'from'         => $paginator->firstItem(),
+                'to'           => $paginator->lastItem(),
+                'total'        => $paginator->total(),
+                'last_page'    => $paginator->lastPage(),
+                'per_page'     => $paginator->perPage(),
+            ],
+        ];
+
+        return inertia('User/Orders/Index', [
+            'orders'  => $orders,
+            'filters' => $request->only('status'),
+        ]);
+    }
+
+    /**
+     * GET /orders/{order}
+     * Halaman Review Checkout ala Shopee (Show.vue)
+     */
+    public function show(ServiceOrder $order)
+    {
+        if ($order->user_id !== auth()->id()) {
+            abort(403);
+        }
+
+        $order->load('lab', 'items.labService', 'user', 'payment');
+
+        return inertia('User/Orders/Show', [
+            'order' => $order,
+        ]);
+    }
+
+    /**
+     * POST /orders/{order}/pay
+     * Menyimpan hari, menghitung total, membuat token, dan lanjut ke Checkout
+     */
+    public function pay(Request $request, ServiceOrder $order)
+{
+    if ($order->user_id !== auth()->id()) abort(403);
+    if (!$order->isPending()) return back()->with('error', 'Order tidak pending.');
+
+    $validated = $request->validate([
+        'days'   => 'nullable|array',
+        'days.*' => 'required|integer|min:1',
+    ]);
+
+    if (isset($validated['days'])) {
+        $order->loadMissing('items.labService');
+        foreach ($order->items as $item) {
+            $type = $item->type ?? $item->labService?->type;
+            if ($type === 'sewa' && isset($validated['days'][$item->id])) {
+                $days = $validated['days'][$item->id];
+                $item->update([
+                    'days'     => $days,
+                    'subtotal' => $item->price * $days * $item->quantity,
+                ]);
+            }
+        }
+        $order->update(['total' => $order->items()->sum('subtotal')]);
+    }
+
+
+   $order->update([
+    'pickup_deadline' => now()->addDays(3), // 3 hari untuk pickup setelah bayar
+]);
+
+$this->paymentService->createSnapToken($order->fresh(['items', 'user']));
+
+    return redirect()->route('orders.checkout', $order->id);
+}
+
+// ── Keranjang ──────────────────────────────────────────────────────────────
+
+/**
+ * Tampilkan halaman keranjang
+ */
+public function cart()
+{
+    $cart = session()->get('cart', []);
+    $serviceIds = array_keys($cart);
+    $services = LabService::whereIn('id', $serviceIds)->get()->keyBy('id');
+
+    $items = [];
+    foreach ($cart as $id => $data) {
+        if (isset($services[$id])) {
+            $items[] = [
+                'service'  => $services[$id],
+                'quantity' => $data['quantity'] ?? 1,
+                'days'     => $data['days'] ?? 1,
+                'checked'  => $data['checked'] ?? true,
+            ];
+        }
+    }
+
+    return inertia('User/Cart/Index', [
+        'items' => $items,
+    ]);
+}
+
+/**
+ * Tambah item ke keranjang (AJAX)
+ */
+public function addToCart(Request $request)
+{
+    $validated = $request->validate([
+        'service_id' => 'required|exists:lab_services,id',
+        'quantity'   => 'required|integer|min:1',
+        'days'       => 'nullable|integer|min:1',
+    ]);
+
+    $cart = session()->get('cart', []);
+    $id = $validated['service_id'];
+
+    if (isset($cart[$id])) {
+        $cart[$id]['quantity'] += $validated['quantity'];
+        if (isset($validated['days'])) {
+            $cart[$id]['days'] = $validated['days'];
+        }
+    } else {
+        $cart[$id] = [
+            'quantity' => $validated['quantity'],
+            'days'     => $validated['days'] ?? 1,
+            'checked'  => true,
+        ];
+    }
+
+    session()->put('cart', $cart);
+
+    return response()->json([
+        'success' => true,
+        'cart'    => $cart,
+        'total'   => array_sum(array_column($cart, 'quantity')),
+    ]);
+}
+
+/**
+ * Hapus item dari keranjang
+ */
+public function removeFromCart($serviceId)
+{
+    $cart = session()->get('cart', []);
+    unset($cart[$serviceId]);
+    session()->put('cart', $cart);
+    return back()->with('success', 'Item dihapus dari keranjang.');
+}
+
+/**
+ * Update item (quantity/days/checked)
+ */
+public function updateCart(Request $request, $serviceId)
+{
+    $cart = session()->get('cart', []);
+    if (!isset($cart[$serviceId])) {
+        abort(404);
+    }
+
+    $validated = $request->validate([
+        'quantity' => 'nullable|integer|min:1',
+        'days'     => 'nullable|integer|min:1',
+        'checked'  => 'nullable|boolean',
+    ]);
+
+    foreach ($validated as $key => $value) {
+        if ($key !== 'checked') {
+            $cart[$serviceId][$key] = $value;
+        } else {
+            $cart[$serviceId]['checked'] = $value;
+        }
+    }
+
+    session()->put('cart', $cart);
+    return back()->with('success', 'Keranjang diperbarui.');
+}
+
+
+public function checkoutCart(Request $request)
+{
+    $cart = session()->get('cart', []);
+    $selectedIds = $request->input('items', array_keys($cart));
+
+    // Ambil data service
+    $services = LabService::whereIn('id', $selectedIds)->get()->keyBy('id');
+
+    // Buat order item sementara (tanpa menyimpan dulu)
+    $orderItems = [];
+    $total = 0;
+    foreach ($selectedIds as $id) {
+        if (!isset($cart[$id])) continue;
+        $service = $services[$id] ?? null;
+        if (!$service) continue;
+
+        $quantity = $cart[$id]['quantity'] ?? 1;
+        $days = $cart[$id]['days'] ?? 1;
+        $price = $service->type === 'sewa' ? $service->price_per_day : $service->price;
+        $subtotal = $service->type === 'sewa' ? $price * $days * $quantity : $price * $quantity;
+
+        $orderItems[] = [
+            'lab_service_id' => $service->id,
+            'service_name' => $service->name,
+            'price' => $price,
+            'unit' => $service->type === 'sewa' ? 'hari' : 'layanan',
+            'quantity' => $service->type === 'sewa' ? $quantity * $days : $quantity,
+            'subtotal' => $subtotal,
+        ];
+        $total += $subtotal;
+    }
+
+    // Hapus item yang sudah dipilih dari cart
+    foreach ($selectedIds as $id) {
+        unset($cart[$id]);
+    }
+    session()->put('cart', $cart);
+
+    // Buat order di database
+    $order = ServiceOrder::create([
+        'order_number' => 'SO-' . date('Ymd') . '-' . strtoupper(uniqid()),
+        'lab_id' => $services->first()->lab_id ?? null,
+        'user_id' => auth()->id(),
+        'status' => 'pending',
+        'subtotal' => $total,
+        'discount' => 0,
+        'total' => $total,
+        'pickup_deadline' => now()->addDays(3),
+    ]);
+
+    // Simpan items
+    $order->items()->createMany($orderItems);
+
+    // Redirect ke halaman order detail
+    return redirect()->route('orders.show', $order->id);
+}
+    /**
+     * GET /orders/{order}/checkout
+     * Halaman khusus untuk menampilkan popup Midtrans
+     */
+    public function checkout(ServiceOrder $order)
+    {
+        if ($order->user_id !== auth()->id()) abort(403);
+        if (!$order->isPending()) {
+            return redirect()->route('orders.show', $order->id);
+        }
+
+        $order->load('payment');
+
+        return inertia('User/Orders/Checkout', [
+            'order'     => $order,
+            'payment'   => $order->payment,
+            'clientKey' => config('services.midtrans.client_key'),
+        ]);
+    }
+
+    /**
+     * POST /orders/{order}/cancel
+     */
+    public function cancel(ServiceOrder $order)
+    {
+        if ($order->user_id !== auth()->id()) abort(403);
+        $this->orderService->cancelOrder($order);
+        return back()->with('success', 'Order berhasil dibatalkan.');
+    }
+}
+
+
+=== FILE: app/Http/Controllers/Controller.php ===
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Routing\Controller as BaseController;
+
+class Controller extends BaseController
+{
+    use AuthorizesRequests;
+}
+
+=== FILE: app/Http/Controllers/AuthPreviewController.php ===
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Booking;
+use App\Models\Lab;
+use App\Models\ServiceOrder;
+
+class AuthPreviewController extends Controller
+{
+    public static function getPublicStats(): array
+{
+    return [
+        'totalBooking' => Booking::count(),
+        'activeLab'    => Lab::where('is_active', true)->count(),
+        'totalOrder'   => ServiceOrder::count(),
+    ];
+}
+}
+
+
+=== FILE: app/Http/Controllers/LabAdmin/LabPortfolioController.php ===
+<?php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Lab;
+use App\Models\LabPortfolio; // Pastikan Model ini sudah kamu buat
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Inertia;
+
+class LabPortfolioController extends Controller
+{
+    private function authorizeLab(Lab $lab): void
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403, 'Akses ditolak.');
+    }
+
+    // GET /lab-admin/{lab}/portfolios
+    public function index(Request $request, Lab $lab)
+    {
+        $this->authorizeLab($lab);
+
+        $portfolios = LabPortfolio::where('lab_id', $lab->id)
+            ->latest()
+            ->paginate(12);
+
+        return Inertia::render('LabAdmin/Portfolios/Index', [
+            'lab' => $lab,
+            'portfolios' => $portfolios
+        ]);
+    }
+
+    // GET /lab-admin/{lab}/portfolios/create
+    public function create(Lab $lab)
+{
+    $this->authorizeLab($lab);
+
+    // Ambil daftar unik yang sudah pernah diinput agar bisa jadi pilihan
+    $categories = LabPortfolio::where('lab_id', $lab->id)
+        ->whereNotNull('category')
+        ->distinct()
+        ->pluck('category');
+
+    $photographers = LabPortfolio::where('lab_id', $lab->id)
+        ->whereNotNull('photographer')
+        ->distinct()
+        ->pluck('photographer');
+
+    return inertia('LabAdmin/Portfolios/Create', compact('lab', 'categories', 'photographers'));
+}
+
+    // POST /lab-admin/{lab}/portfolios
+    public function store(Request $request, Lab $lab)
+    {
+        $this->authorizeLab($lab);
+
+        $validated = $request->validate([
+            'title'        => 'required|string|max:255',
+            'category'     => 'nullable|string|max:100',
+            'photographer' => 'nullable|string|max:150',
+            'image'        => 'required|image|mimes:jpeg,png,jpg,webp|max:2048',
+        ]);
+
+        $portfolio = new LabPortfolio($validated);
+        $portfolio->lab_id = $lab->id;
+
+        if ($request->hasFile('image')) {
+            $portfolio->image_url = '/storage/' . $request->file('image')->store('portfolios', 'public');
+        }
+
+        $portfolio->save();
+
+        return redirect()
+            ->route('lab-admin.portfolios.index', $lab->id)
+            ->with('success', 'Portofolio berhasil ditambahkan.');
+    }
+
+    // GET /lab-admin/{lab}/portfolios/{portfolio}/edit
+    public function edit(Lab $lab, LabPortfolio $portfolio)
+    {
+        $this->authorizeLab($lab);
+        abort_if($portfolio->lab_id !== $lab->id, 404);
+
+        return Inertia::render('LabAdmin/Portfolios/Edit', compact('lab', 'portfolio'));
+    }
+
+    // PUT /lab-admin/{lab}/portfolios/{portfolio}
+    public function update(Request $request, Lab $lab, LabPortfolio $portfolio)
+    {
+        $this->authorizeLab($lab);
+        abort_if($portfolio->lab_id !== $lab->id, 404);
+
+        $validated = $request->validate([
+            'title'        => 'required|string|max:255',
+            'category'     => 'nullable|string|max:100',
+            'photographer' => 'nullable|string|max:150',
+            'image'        => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+        ]);
+
+        $portfolio->fill($validated);
+
+        if ($request->hasFile('image')) {
+            // Hapus gambar lama
+            if ($portfolio->image_url) {
+                $oldPath = str_replace('/storage/', '', $portfolio->image_url);
+                Storage::disk('public')->delete($oldPath);
+            }
+            $portfolio->image_url = '/storage/' . $request->file('image')->store('portfolios', 'public');
+        }
+
+        $portfolio->save();
+
+        return redirect()
+            ->route('lab-admin.portfolios.index', $lab->id)
+            ->with('success', 'Portofolio berhasil diperbarui.');
+    }
+
+    // DELETE /lab-admin/{lab}/portfolios/{portfolio}
+    public function destroy(Lab $lab, LabPortfolio $portfolio)
+    {
+        $this->authorizeLab($lab);
+        abort_if($portfolio->lab_id !== $lab->id, 404);
+
+        if ($portfolio->image_url) {
+            $oldPath = str_replace('/storage/', '', $portfolio->image_url);
+            Storage::disk('public')->delete($oldPath);
+        }
+
+        $portfolio->delete();
+
+        return back()->with('success', 'Portofolio berhasil dihapus.');
+    }
+}
+
+
+=== FILE: app/Http/Controllers/LabAdmin/JasaOrderController.php ===
+<?php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\JasaOrder;
+use App\Models\Lab;
+use App\Services\JasaOrderService;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+
+class JasaOrderController extends Controller
+{
+    public function __construct(private JasaOrderService $service) {}
+
+    // GET /lab-admin/{lab}/jasa-orders
+    public function index(Request $request, Lab $lab)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+
+        $orders = JasaOrder::with(['user', 'photos'])
+            ->where('lab_id', $lab->id)
+            ->when($request->status, fn($q, $s) => $q->where('status', $s))
+            ->when($request->search, fn($q, $s) =>
+                $q->where('order_code', 'like', "%{$s}%")
+                  ->orWhereHas('user', fn($u) => $u->where('name', 'like', "%{$s}%"))
+            )
+            ->latest()
+            ->paginate(15)
+            ->withQueryString()
+            ->through(fn($o) => [
+                'id'             => $o->id,
+                'order_code'     => $o->order_code,
+                'status'         => $o->status,
+                'user'           => ['name' => $o->user->name, 'email' => $o->user->email],
+                'total_snaps'    => $o->total_snaps,
+                'select_limit'   => $o->select_limit,
+                'selected_count' => $o->photos->where('is_selected', true)->count(),
+                'photo_count'    => $o->photos->count(),
+                'checked_in_at'  => $o->checked_in_at?->format('d M Y H:i'),
+                'completed_at'   => $o->completed_at?->format('d M Y H:i'),
+                'files_delete_at'=> $o->files_delete_at?->format('d M Y'),
+                'is_files_expired'=> $o->isFilesExpired(),
+                'created_at'     => $o->created_at->format('d M Y'),
+            ]);
+
+        return Inertia::render('LabAdmin/JasaOrders/Index', [
+            'lab'     => $lab,
+            'orders'  => $orders,
+            'filters' => $request->only('status', 'search'),
+            'statusOptions' => [
+                'pending', 'paid', 'checked_in', 'shooting',
+                'uploading', 'selecting', 'editing', 'completed', 'cancelled',
+            ],
+        ]);
+    }
+
+    // GET /lab-admin/{lab}/jasa-orders/{order}
+    public function show(Lab $lab, JasaOrder $jasaOrder)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        abort_if($jasaOrder->lab_id !== $lab->id, 404);
+
+        $jasaOrder->load(['user', 'photos.comments.user', 'serviceOrder']);
+
+        return Inertia::render('LabAdmin/JasaOrders/Show', [
+            'lab'   => $lab,
+            'order' => [
+                'id'              => $jasaOrder->id,
+                'order_code'      => $jasaOrder->order_code,
+                'qr_token'        => $jasaOrder->qr_token,
+                'status'          => $jasaOrder->status,
+                'total_snaps'     => $jasaOrder->total_snaps,
+                'select_limit'    => $jasaOrder->select_limit,
+                'selected_count'  => $jasaOrder->selectedCount(),
+                'checked_in_at'   => $jasaOrder->checked_in_at?->format('d M Y H:i'),
+                'shooting_at'     => $jasaOrder->shooting_at?->format('d M Y H:i'),
+                'completed_at'    => $jasaOrder->completed_at?->format('d M Y H:i'),
+                'files_delete_at' => $jasaOrder->files_delete_at?->format('d M Y'),
+                'is_files_expired'=> $jasaOrder->isFilesExpired(),
+                'user'            => $jasaOrder->user,
+                'photos'          => $jasaOrder->photos->map(fn($p) => [
+                    'id'            => $p->id,
+                    'url'           => $p->url,
+                    'thumbnail_url' => $p->thumbnail_url,
+                    'final_url'     => $p->final_url,
+                    'status'        => $p->status,
+                    'is_selected'   => $p->is_selected,
+                    'sort_order'    => $p->sort_order,
+                    'comments'      => $p->comments->map(fn($c) => [
+                        'id'           => $c->id,
+                        'comment_text' => $c->comment_text,
+                        'user'         => ['name' => $c->user->name],
+                        'created_at'   => $c->created_at->diffForHumans(),
+                    ]),
+                ]),
+            ],
+        ]);
+    }
+
+    // POST /lab-admin/{lab}/jasa-orders/check-in
+    public function checkIn(Request $request, Lab $lab)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        $request->validate(['qr_token' => 'required|string']);
+
+        try {
+            $order = $this->service->checkIn($request->qr_token);
+            return back()->with('success', "User {$order->user->name} berhasil check-in.");
+        } catch (\Exception $e) {
+            return back()->withErrors(['qr_token' => 'QR code tidak valid atau status tidak sesuai.']);
+        }
+    }
+
+    // PATCH /lab-admin/{lab}/jasa-orders/{order}/start-shooting
+    public function startShooting(Lab $lab, JasaOrder $jasaOrder)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        $this->service->startShooting($jasaOrder);
+        return back()->with('success', 'Sesi foto dimulai.');
+    }
+
+    // POST /lab-admin/{lab}/jasa-orders/{order}/upload-photos
+    public function uploadPhotos(Request $request, Lab $lab, JasaOrder $jasaOrder)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        $request->validate([
+            'photos'   => 'required|array|min:1',
+            'photos.*' => 'image|max:10240',
+        ]);
+
+        $this->service->uploadRawPhotos($jasaOrder, $request->file('photos'));
+        return back()->with('success', count($request->file('photos')) . ' foto berhasil diupload.');
+    }
+
+    // POST /lab-admin/{lab}/jasa-orders/{order}/photos/{photo}/upload-final
+    public function uploadFinal(Request $request, Lab $lab, JasaOrder $jasaOrder, $photoId)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        $request->validate(['final' => 'required|image|max:20480']);
+
+        $photo = $jasaOrder->photos()->findOrFail($photoId);
+        $this->service->uploadFinalPhoto($photo, $request->file('final'));
+        return back()->with('success', 'Foto final berhasil diupload.');
+    }
+
+    // PATCH /lab-admin/{lab}/jasa-orders/{order}/complete
+    public function complete(Lab $lab, JasaOrder $jasaOrder)
+    {
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        $this->service->complete($jasaOrder);
+        return back()->with('success', 'Order selesai. File akan otomatis dihapus dalam 7 hari.');
+    }
+}
+
+=== FILE: app/Http/Controllers/LabAdmin/BookingController.php ===
+<?php
+// app/Http/Controllers/LabAdmin/BookingController.php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Booking\RejectBookingRequest;
+use App\Models\Booking;
+use App\Models\Lab;
+use App\Services\BookingService;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+
+class BookingController extends Controller
+{
+    public function __construct(protected BookingService $bookingService) {}
+
+    // List semua booking di lab ini
+    public function index(Request $request, Lab $lab)
+    {
+        $bookings = $this->bookingService->getPaginatedByLab(
+            $lab,
+            $request->only('status', 'date', 'type')
+        );
+
+        return Inertia::render('LabAdmin/Bookings/Index', [
+            'lab'      => $lab,
+            'bookings' => $bookings,
+            'filters'  => $request->only('status', 'date', 'type'),
+        ]);
+    }
+
+    // Detail booking
+    public function show(Lab $lab, Booking $booking)
+    {
+        $booking->load(['user', 'items.labItem', 'reviewer']);
+
+        return Inertia::render('LabAdmin/Bookings/Show', [
+            'lab'     => $lab,
+            'booking' => $booking,
+        ]);
+    }
+
+    // Approve
+    public function approve(Lab $lab, Booking $booking)
+    {
+        abort_if(!$booking->isPending(), 403, 'Hanya booking pending yang bisa diapprove.');
+
+        $this->bookingService->approve($booking, auth()->user());
+
+
+
+        return back()->with('success', 'Booking berhasil disetujui.');
+    }
+
+    // Reject
+    public function reject(RejectBookingRequest $request, Lab $lab, Booking $booking)
+    {
+        abort_if(!$booking->isPending(), 403, 'Hanya booking pending yang bisa direject.');
+
+        $this->bookingService->reject($booking, auth()->user(), $request->validated('reason'));
+
+        return back()->with('success', 'Booking berhasil ditolak.');
+    }
+
+    public function updateStatus(Request $request, Lab $lab, Booking $booking)
+    {
+        // Pastikan admin berhak di lab ini dan booking milik lab ini
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403);
+        abort_if($booking->lab_id !== $lab->id, 404);
+
+        $request->validate([
+            'status' => 'required|in:approved,rejected,active,completed',
+            'notes'  => 'nullable|string'
+        ]);
+
+        $booking->status = $request->status;
+
+        // Simpan catatan (notes) jika admin mengisinya saat pengembalian
+        if ($request->filled('notes')) {
+            $booking->notes = $request->notes;
+        }
+
+        $booking->save();
+
+        return back()->with('success', 'Status peminjaman berhasil diperbarui.');
+    }
+}
+
+
+=== FILE: app/Http/Controllers/LabAdmin/LabServiceController.php ===
+<?php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\LabAdmin\StoreLabServiceRequest;
+use App\Http\Requests\LabAdmin\UpdateLabServiceRequest;
+use App\Models\Lab;
+use App\Models\LabService;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+class LabServiceController extends Controller
+{
+    private function getAdminLab(): Lab
+    {
+        return auth()->user()->adminLabs()->firstOrFail();
+    }
+
+    // GET /lab-admin/{lab}/services
+    public function index(Lab $lab)
+    {
+        $this->authorizeLab($lab);
+
+        $services = LabService::where('lab_id', $lab->id)->paginate(15);
+
+        return inertia('LabAdmin/Services/Index', compact('lab', 'services'));
+    }
+
+    // GET /lab-admin/{lab}/services/create
+    public function create(Lab $lab)
+    {
+        $this->authorizeLab($lab);
+
+        return inertia('LabAdmin/Services/Create', compact('lab'));
+    }
+
+    // POST /lab-admin/{lab}/services
+    public function store(StoreLabServiceRequest $request, Lab $lab)
+    {
+        $this->authorizeLab($lab);
+
+        $data           = $request->validated();
+        $data['lab_id'] = $lab->id;
+        $data['slug']   = Str::slug($data['name']);
+
+        // Decode peralatan dari string JSON ke Array asli PHP
+        if (isset($data['equipment']) && is_string($data['equipment'])) {
+            $data['equipment'] = json_decode($data['equipment'], true) ?? [];
+        }
+
+        if ($request->hasFile('image')) {
+            $data['image'] = $request->file('image')->store('services', 'public');
+        }
+
+        LabService::create($data);
+
+        return redirect()
+            ->route('lab-admin.services.index', $lab->id)
+            ->with('success', 'Layanan berhasil ditambahkan.');
+    }
+
+    // GET /lab-admin/{lab}/services/{service}/edit
+    public function edit(Lab $lab, LabService $service)
+    {
+        $this->authorizeLab($lab);
+        $this->authorizeService($lab, $service);
+
+        return inertia('LabAdmin/Services/Edit', compact('lab', 'service'));
+    }
+
+    // PUT /lab-admin/{lab}/services/{service}
+    public function update(UpdateLabServiceRequest $request, Lab $lab, LabService $service)
+    {
+        $this->authorizeLab($lab);
+        $this->authorizeService($lab, $service);
+
+        $data         = $request->validated();
+        $data['slug'] = Str::slug($data['name']);
+
+        // Decode peralatan dari string JSON ke Array asli PHP saat update
+        if (isset($data['equipment']) && is_string($data['equipment'])) {
+            $data['equipment'] = json_decode($data['equipment'], true) ?? [];
+        }
+
+        // ── Upload gambar baru ────────────────────────────────────────────
+        if ($request->hasFile('image')) {
+            if ($service->image) {
+                Storage::disk('public')->delete($service->image);
+            }
+            $data['image'] = $request->file('image')->store('services', 'public');
+        }
+
+        // ── Hapus gambar tanpa upload baru (flag dari Vue clearImage()) ───
+        elseif ($request->boolean('remove_image')) {
+            if ($service->image) {
+                Storage::disk('public')->delete($service->image);
+            }
+            $data['image'] = null;
+        }
+
+        $service->update($data);
+
+        return redirect()
+            ->route('lab-admin.services.index', $lab->id)
+            ->with('success', 'Layanan berhasil diperbarui.');
+    }
+
+    // PATCH /lab-admin/{lab}/services/{service}/toggle-active
+    public function toggleActive(Lab $lab, LabService $service)
+    {
+        $this->authorizeLab($lab);
+        $this->authorizeService($lab, $service);
+
+        $service->update(['is_active' => !$service->is_active]);
+
+        $status = $service->is_active ? 'diaktifkan' : 'dinonaktifkan';
+
+        return back()->with('success', "Layanan berhasil {$status}.");
+    }
+
+    // DELETE /lab-admin/{lab}/services/{service}
+    public function destroy(Lab $lab, LabService $service)
+    {
+        $this->authorizeLab($lab);
+        $this->authorizeService($lab, $service);
+
+        if ($service->image) {
+            Storage::disk('public')->delete($service->image);
+        }
+
+        $service->delete();
+
+        return back()->with('success', 'Layanan berhasil dihapus.');
+    }
+
+    // ── Private helpers ───────────────────────────────────────────────────────
+
+    private function authorizeLab(Lab $lab): void
+    {
+        if ($lab->id !== $this->getAdminLab()->id) {
+            abort(403);
+        }
+    }
+
+    private function authorizeService(Lab $lab, LabService $service): void
+    {
+        if ($service->lab_id !== $lab->id) {
+            abort(403);
+        }
+    }
+}
+
+=== FILE: app/Http/Controllers/LabAdmin/RfidController.php ===
+<?php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Lab;
+use App\Models\User;
+use App\Models\Booking;
+use App\Models\ServiceOrder;
+use Illuminate\Http\Request;
+use Inertia\Inertia; // Wajib di-import untuk render halaman Vue
+
+class RfidController extends Controller
+{
+    /**
+     * Menampilkan halaman scanner RFID untuk Lab tertentu.
+     */
+    public function index(Lab $lab)
+    {
+        return Inertia::render('LabAdmin/RfidScanner', [
+            'lab' => $lab
+        ]);
+    }
+
+    /**
+     * Memproses hasil scan RFID dan menentukan tindakan secara otomatis.
+     */
+    public function processScan(Request $request, Lab $lab)
+    {
+        // 1. Validasi input UID dari scanner
+        $request->validate([
+            'rfid_uid' => 'required|string'
+        ]);
+
+        // 2. Cari identitas mahasiswa berdasarkan kartu
+        $user = User::where('rfid_uid', $request->rfid_uid)->first();
+
+        // Jika kartu tidak terdaftar di database
+        if (!$user) {
+            return back()->withErrors(['rfid_uid' => 'Kartu RFID tidak terdaftar di sistem.']);
+        }
+
+        // 3. PRIORITAS 1: Cek transaksi ServiceOrder (Layanan + Alat) DI LAB INI
+        $service = ServiceOrder::where('user_id', $user->id)
+            ->where('lab_id', $lab->id) // Filter sesuai lab tempat admin berada
+            ->whereIn('status', ['paid', 'active'])
+            ->first();
+
+        if ($service) {
+            $mode = $service->isPaid() ? "Penyerahan Barang/Jasa" : "Pengembalian Barang";
+
+            // Redirect ke halaman detail Order milik Lab Admin
+            return redirect()->route('lab-admin.orders.show', ['lab' => $lab->id, 'order' => $service->id])
+                ->with('success', "Mode {$mode} untuk {$user->name}. Silakan cek fisik barang.");
+        }
+
+        // 4. PRIORITAS 2: Cek transaksi Booking (Ruangan) DI LAB INI
+        $booking = Booking::where('user_id', $user->id)
+            ->where('lab_id', $lab->id) // Filter sesuai lab tempat admin berada
+            ->whereIn('status', ['approved', 'active'])
+            ->first();
+
+        if ($booking) {
+            $mode = $booking->isApproved() ? "Check-in Ruangan" : "Check-out Ruangan";
+
+            // Redirect ke halaman detail Booking milik Lab Admin
+            return redirect()->route('lab-admin.bookings.show', ['lab' => $lab->id, 'booking' => $booking->id])
+                ->with('success', "Mode {$mode} untuk {$user->name}.");
+        }
+
+        // 5. Jika tidak ada transaksi yang aktif atau perlu diproses di Lab ini
+        return back()->withErrors([
+            'rfid_uid' => "Mahasiswa {$user->name} tidak memiliki antrean layanan atau jadwal di Lab ini saat ini."
+        ]);
+    }
+}
+
+
+=== FILE: app/Http/Controllers/LabAdmin/OrderController.php ===
+<?php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Models\Lab;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\LabAdmin\UpdateOrderStatusRequest;
+use App\Models\ServiceOrder;
+use App\Services\ServiceOrderService;
+use Illuminate\Http\Request;
+
+class OrderController extends Controller
+{
+    public function __construct(private ServiceOrderService $orderService) {}
+
+    // GET /lab-admin/{lab}/orders
+    // Tambahkan Lab $lab agar sinkron dengan parameter URL
+    public function index(Request $request, Lab $lab)
+    {
+        // Pastikan admin ini memang berhak mengakses lab tersebut
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403, 'Akses ditolak.');
+
+        $orders = ServiceOrder::with(['user', 'items', 'payment'])
+            ->where('lab_id', $lab->id)
+            ->when(
+                $request->status,
+                fn($q, $s) => $q->where('status', $s)
+            )
+            ->latest()
+            ->paginate(15)
+            ->withQueryString();
+
+        return inertia('LabAdmin/Orders/Index', [
+            'orders'  => $orders,
+            'filters' => $request->only('status'),
+            'lab'     => $lab // Kirim data lab ke Vue jika diperlukan
+        ]);
+    }
+
+    // GET /lab-admin/{lab}/orders/{order}
+    // BERSIHKAN DARI UpdateOrderStatusRequest
+    public function show(Lab $lab, ServiceOrder $order)
+    {
+        $this->authorizeOrder($lab, $order);
+
+        // Load relasi datanya
+        $order->load('user', 'items.labService', 'payment');
+
+        return inertia('LabAdmin/Orders/Show', [
+            'lab' => $lab,
+            'order' => $order
+        ]);
+    }
+
+    // PATCH /lab-admin/{lab}/orders/{order}/status
+    // Tambahkan Lab $lab di tengah agar urutan parameternya pas dengan URL
+    public function updateStatus(UpdateOrderStatusRequest $request, Lab $lab, ServiceOrder $order)
+    {
+        $this->authorizeOrder($lab, $order);
+
+        $this->orderService->updateStatus(
+            $order,
+            $request->status,
+            $request->lab_notes
+        );
+
+        return back()->with('success', 'Status order berhasil diperbarui.');
+    }
+
+    // Perbarui fungsi helper ini agar lebih presisi mengecek lab dari URL vs lab dari Order
+    private function authorizeOrder(Lab $lab, ServiceOrder $order): void
+    {
+        // 1. Cek apakah admin berhak di lab ini
+        abort_if(!auth()->user()->isAdminOfLab($lab->id), 403, 'Anda bukan admin di lab ini.');
+
+        // 2. Cek apakah order ini memang milik lab ini
+        abort_if($order->lab_id !== $lab->id, 404, 'Order tidak ditemukan di lab ini.');
+    }
+}
+
+
+=== FILE: app/Http/Controllers/LabAdmin/UserController.php ===
+<?php
+// app/Http/Controllers/LabAdmin/UserController.php
+
+namespace App\Http\Controllers\LabAdmin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\User\InviteUserRequest;
+use App\Http\Requests\User\UpdateUserRoleRequest;
+use App\Models\Lab;
+use App\Models\User;
+use App\Services\UserService;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+
+class UserController extends Controller
+{
+    public function __construct(protected UserService $userService) {}
+
+    public function index(Request $request, Lab $lab)
+    {
+        $users = $this->userService->getPaginatedByLab($lab, $request->only('search', 'role'));
+
+        return Inertia::render('LabAdmin/Users/Index', [
+            'lab'     => $lab,
+            'users'   => $users,
+            'filters' => $request->only('search', 'role'),
+        ]);
+    }
+
+    public function create(Lab $lab)
+    {
+        return Inertia::render('LabAdmin/Users/Invite', [
+            'lab' => $lab,
+        ]);
+    }
+
+    public function store(InviteUserRequest $request, Lab $lab)
+    {
+        $this->userService->inviteUser($lab, $request->validated());
+
+        return redirect()
+            ->route('lab-admin.users.index', $lab)
+            ->with('success', 'User berhasil ditambahkan ke lab.');
+    }
+
+    public function updateRole(UpdateUserRoleRequest $request, Lab $lab, User $user)
+    {
+        $this->userService->updateRole($lab, $user, $request->validated('role'));
+
+        return back()->with('success', 'Role user berhasil diupdate.');
+    }
+
+    public function toggleActive(Lab $lab, User $user)
+    {
+        $status = $this->userService->toggleActive($lab, $user);
+        $message = $status ? 'User berhasil diaktifkan.' : 'User berhasil dinonaktifkan.';
+
+        return back()->with('success', $message);
+    }
+
+    public function destroy(Lab $lab, User $user)
+    {
+        $this->userService->removeFromLab($lab, $user);
+
+        return back()->with('success', 'User berhasil dihapus dari lab.');
+    }
+}
+
+
+=== FILE: app/Http/Controllers/HomeController.php ===
+<?php
+// app/Http/Controllers/HomeController.php
+
+namespace App\Http\Controllers;
+
+use App\Models\Lab;
+use App\Models\LabService;
+use App\Models\Booking;
+use App\Models\User;
+use Inertia\Inertia;
+
+class HomeController extends Controller
+{
+    public function index()
+    {
+        return Inertia::render('Home', [
+            'stats' => [
+                'labs'     => Lab::where('is_active', true)->count(),
+                'services' => LabService::where('is_active', true)->count(),
+                'bookings' => Booking::count(),
+                'users'    => User::count(),
+            ],
+            'featuredServices' => LabService::with('lab')
+                ->where('is_active', true)
+                ->latest()
+                ->take(6)
+                ->get()
+                ->map(fn($s) => [
+                    'id'          => $s->id,
+                    'name'        => $s->name,
+                    'type'        => $s->type,
+                    'description' => $s->description,
+                    'price'       => $s->price,
+                    'image'       => $s->image ? asset('storage/' . $s->image) : null,
+                    'available'   => $s->is_active,
+                ]),
+        ]);
+    }
+}
+
+
+=== FILE: app/Http/Controllers/Auth/AuthController.php ===
+<?php
+
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Auth\LoginRequest;
+use App\Http\Requests\Auth\RegisterRequest;
+use App\Services\AuthService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class AuthController extends Controller
+{
+    // Inject via constructor — mudah di-mock saat testing
+    public function __construct(
+        private readonly AuthService $authService
+    ) {}
+
+    public function showLogin(): Response
+    {
+        return Inertia::render('Auth/Login');
+    }
+
+    public function login(LoginRequest $request): RedirectResponse
+    {
+        $user = $this->authService->login(
+            credentials: $request->only('email', 'password'),
+            remember: $request->boolean('remember')
+        );
+
+        $request->session()->regenerate();
+
+        return redirect($this->authService->redirectAfterLogin($user));
+    }
+
+    public function showRegister(): Response
+    {
+        return Inertia::render('Auth/Register');
+    }
+
+    public function register(RegisterRequest $request): RedirectResponse
+    {
+        $user = $this->authService->register($request->validated());
+
+        Auth::login($user);
+
+        $request->session()->regenerate();
+
+        return redirect(route('dashboard'));
+    }
+
+    public function logout(Request $request): RedirectResponse
+    {
+        Auth::logout();
+
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect(route('login'));
+    }
+}
+
+
+=== FILE: app/Http/Controllers/Auth/LabController.php ===
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+
+class LabController extends Controller
+{
+    //
+}
+
+
+=== FILE: app/Http/Controllers/Auth/PasswordResetController.php ===
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+
+class PasswordResetController extends Controller
+{
+    // =========================================================================
+    // STEP 1 — Tampilkan form "Lupa Password"
+    // =========================================================================
+
+    public function showLinkRequestForm()
+    {
+        return Inertia::render('Auth/ForgotPassword', [
+            'status' => session('status'),
+        ]);
+    }
+
+    // =========================================================================
+    // STEP 2 — Kirim link reset ke email
+    // =========================================================================
+
+    public function sendResetLink(Request $request)
+    {
+        $request->validate([
+            'email' => ['required', 'email'],
+        ], [
+            'email.required' => 'Email wajib diisi.',
+            'email.email'    => 'Format email tidak valid.',
+        ]);
+
+        // Kirim link reset via Laravel built-in Password broker
+        $status = Password::sendResetLink(
+            $request->only('email')
+        );
+
+        if ($status === Password::RESET_LINK_SENT) {
+            return back()->with('status', __($status));
+        }
+
+        // Gagal — email tidak ditemukan
+        return back()->withErrors(['email' => __($status)]);
+    }
+
+    // =========================================================================
+    // STEP 3 — Tampilkan form reset password (dari link email)
+    // =========================================================================
+
+    public function showResetForm(Request $request, string $token)
+    {
+        return Inertia::render('Auth/ResetPassword', [
+            'token' => $token,
+            'email' => $request->query('email', ''),
+        ]);
+    }
+
+    // =========================================================================
+    // STEP 4 — Proses reset password baru
+    // =========================================================================
+
+    public function resetPassword(Request $request)
+    {
+        $request->validate([
+            'token'                 => ['required'],
+            'email'                 => ['required', 'email'],
+            'password'              => ['required', 'min:8', 'confirmed'],
+        ], [
+            'token.required'                => 'Token tidak valid.',
+            'email.required'                => 'Email wajib diisi.',
+            'email.email'                   => 'Format email tidak valid.',
+            'password.required'             => 'Password wajib diisi.',
+            'password.min'                  => 'Password minimal 8 karakter.',
+            'password.confirmed'            => 'Konfirmasi password tidak cocok.',
+        ]);
+
+        $status = Password::reset(
+            $request->only('email', 'password', 'password_confirmation', 'token'),
+            function ($user, $password) {
+                $user->forceFill([
+                    'password'       => Hash::make($password),
+                    'remember_token' => Str::random(60),
+                ])->save();
+
+                event(new PasswordReset($user));
+            }
+        );
+
+        if ($status === Password::PASSWORD_RESET) {
+            return redirect()->route('login')
+                ->with('status', 'Password berhasil direset. Silakan login.');
+        }
+
+        // Token kadaluarsa / email salah
+        return back()->withErrors(['email' => __($status)]);
+    }
+}
+
+
+=== FILE: app/Http/Controllers/Auth/RfidLoginController.php ===
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+
+class RfidLoginController extends Controller
+{
+    public function login(Request $request)
+    {
+        $request->validate(['rfid_uid' => 'required|string']);
+
+        $user = User::where('rfid_uid', $request->rfid_uid)
+                    ->where('is_active', true)
+                    ->first();
+
+        if (!$user) {
+            return response()->json(['message' => 'RFID tidak dikenali'], 401);
+        }
+
+        Auth::login($user);
+        $request->session()->regenerate();
+
+        return response()->json([
+            'message'  => 'Login berhasil',
+            'redirect' => route('dashboard'),
+        ]);
+    }
+}
+
+=== FILE: app/Http/Middleware/EnsureLabAccess.php ===
+<?php
+// app/Http/Middleware/EnsureLabAccess.php
+
+namespace App\Http\Middleware;
+
+use App\Models\Lab;
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureLabAccess
+{
+    // Kenapa middleware? Agar setiap request yang butuh konteks lab
+    // sudah tervalidasi sebelum masuk ke controller.
+    public function handle(Request $request, Closure $next): Response
+    {
+        $labId = $request->route('lab') instanceof Lab
+            ? $request->route('lab')->id
+            : $request->route('lab');
+
+        $lab = Lab::active()->findOrFail($labId);
+
+        $user = $request->user();
+
+        // Super admin boleh akses semua lab
+        if ($user->isSuperAdmin()) {
+            $request->merge(['current_lab' => $lab]);
+            return $next($request);
+        }
+
+        // Lab admin atau member harus terdaftar di lab ini
+        $isMember = $user->labs()->where('lab_id', $lab->id)->exists();
+
+        if (! $isMember) {
+            abort(403, 'Anda tidak memiliki akses ke lab ini.');
+        }
+
+        $request->merge(['current_lab' => $lab]);
+
+        return $next($request);
+    }
+}
+
+
+=== FILE: app/Http/Middleware/HandleInertiaRequests.php ===
+<?php
+
+namespace App\Http\Middleware;
+
+use Illuminate\Http\Request;
+use Inertia\Middleware;
+use App\Http\Controllers\AuthPreviewController;
+
+class HandleInertiaRequests extends Middleware
+{
+    protected $rootView = 'app';
+
+    public function version(Request $request): ?string
+    {
+        return parent::version($request);
+    }
+
+    public function share(Request $request): array
+    {
+        $user = $request->user();
+
+        if ($user && $user->role === 'lab_admin') {
+            $user->loadMissing('labs');
+        }
+
+        return [
+            ...parent::share($request),
+            'auth' => [
+    'user' => $user ? [
+        'id'     => $user->id,
+        'name'   => $user->name,
+        'email'  => $user->email,
+        'role'   => $user->role,
+        'avatar' => $user->avatar,
+        'labs'   => $user->labs ?? [],
+        'cart' => fn () => session()->get('cart', []),
+    ] : null,
+
+    'permissions' => $user
+        ? $user->getAllPermissions()->pluck('name')
+        : [],
+],
+            'flash' => [
+                'success' => $request->session()->get('success'),
+                'error'   => $request->session()->get('error'),
+            ],
+            // Data stats publik untuk AuthLayout preview card
+            'previewStats' => fn () => AuthPreviewController::getPublicStats(),
+        ];
+    }
+}
+
+
+=== FILE: app/Http/Middleware/EnsureRole.php ===
+<?php
+// app/Http/Middleware/EnsureRole.php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureRole
+{
+    public function handle(Request $request, Closure $next, string ...$roles): Response
+    {
+        if (! in_array($request->user()?->role, $roles)) {
+            abort(403, 'Akses ditolak.');
+        }
+
+        return $next($request);
+    }
+}
+
+
+=== FILE: app/Policies/ServiceOrderPolicy.php ===
+<?php
+
+namespace App\Policies;
+
+use App\Models\ServiceOrder;
+use App\Models\User;
+
+class ServiceOrderPolicy
+{
+    public function view(User $user, ServiceOrder $order): bool
+    {
+        return $user->id === $order->user_id;
+    }
+}
+
+
+=== FILE: app/Policies/LabPolicy.php ===
+<?php
+
+namespace App\Policies;
+
+use App\Models\Lab;
+use App\Models\User;
+use Illuminate\Auth\Access\Response;
+
+class LabPolicy
+{
+    public function viewAny(User $user): bool
+    {
+        return $user->can('labs.view');
+    }
+
+    public function view(User $user, Lab $lab): bool
+    {
+        return $user->can('labs.view');
+    }
+
+    public function create(User $user): bool
+    {
+        return $user->can('labs.create');
+    }
+
+    public function update(User $user, Lab $lab): bool
+    {
+        return $user->can('labs.edit');
+    }
+
+    public function delete(User $user, Lab $lab): bool
+    {
+        return $user->can('labs.delete');
+    }
+}
+
+=== FILE: app/Services/UserService.php ===
+<?php
+// app/Services/UserService.php
+
+namespace App\Services;
+
+use App\Models\User;
+use App\Models\Lab;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+
+class UserService
+{
+    public function getPaginatedByLab(Lab $lab, array $filters = [])
+    {
+        $query = $lab->users()
+            ->withPivot('role', 'joined_at')
+            ->orderByPivot('joined_at', 'desc');
+
+        if (!empty($filters['search'])) {
+            $search = $filters['search'];
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        if (!empty($filters['role'])) {
+            $query->wherePivot('role', $filters['role']);
+        }
+
+        return $query->paginate(10)->withQueryString();
+    }
+
+    public function inviteUser(Lab $lab, array $data): User
+    {
+        // Cari user by email, atau buat baru
+        $user = User::firstOrCreate(
+            ['email' => $data['email']],
+            [
+                'name'     => $data['name'],
+                'password' => Hash::make(Str::random(16)), // temporary password
+                'is_active' => true,
+            ]
+        );
+
+        // Attach ke lab jika belum ada
+        if (!$lab->users()->where('user_id', $user->id)->exists()) {
+            $lab->users()->attach($user->id, [
+                'role'      => $data['role'] ?? 'user',
+                'joined_at' => now(),
+            ]);
+        }
+
+        return $user;
+    }
+
+    public function updateRole(Lab $lab, User $user, string $role): void
+    {
+        $lab->users()->updateExistingPivot($user->id, ['role' => $role]);
+    }
+
+    public function toggleActive(Lab $lab, User $user): bool
+    {
+        $newStatus = !$user->is_active;
+        $user->update(['is_active' => $newStatus]);
+        return $newStatus;
+    }
+
+    public function removeFromLab(Lab $lab, User $user): void
+    {
+        $lab->users()->detach($user->id);
+    }
+
+    public function getAllPaginated(array $filters = [])
+{
+    $query = User::with('labs')
+        ->where('role', '!=', 'super_admin')
+        ->latest();
+
+    if (!empty($filters['search'])) {
+        $search = $filters['search'];
+        $query->where(function ($q) use ($search) {
+            $q->where('name', 'like', "%{$search}%")
+              ->orWhere('email', 'like', "%{$search}%");
+        });
+    }
+
+    if (!empty($filters['lab_id'])) {
+        $query->whereHas('labs', fn($q) => $q->where('labs.id', $filters['lab_id']));
+    }
+
+    if (isset($filters['status']) && $filters['status'] !== '') {
+        $query->where('is_active', $filters['status'] === 'active');
+    }
+
+    return $query->paginate(15)->withQueryString();
+}
+
+public function toggleActiveGlobal(User $user): bool
+{
+    $newStatus = !$user->is_active;
+    $user->update(['is_active' => $newStatus]);
+    return $newStatus;
+}
+}
+
+
+=== FILE: app/Services/PaymentService.php ===
+<?php
+
+namespace App\Services;
+
+use App\Models\Payment;
+use App\Models\ServiceOrder;
+use Illuminate\Support\Str;
+use Midtrans\Config as MidtransConfig;
+use Midtrans\Notification;
+use Midtrans\Snap;
+
+class PaymentService
+{
+    public function __construct()
+{
+    MidtransConfig::$serverKey    = config('services.midtrans.server_key');
+    MidtransConfig::$isProduction = config('services.midtrans.is_production');
+    MidtransConfig::$isSanitized  = config('services.midtrans.is_sanitized');
+    MidtransConfig::$is3ds        = config('services.midtrans.is_3ds');
+
+    // Matikan verifikasi SSL — hanya untuk development di localhost
+    // Hapus baris ini saat deploy ke production
+    // MidtransConfig::$curlOptions = [
+    //     64 => false,
+    // ];
+}
+
+    /**
+     * Buat record payment dan minta snap_token ke Midtrans.
+     * Dipanggil saat user klik "Bayar" pada detail order.
+     */
+    public function createSnapToken(ServiceOrder $order): Payment
+    {
+        // Buat record payment dulu di database kita
+        $payment = Payment::create([
+            'service_order_id' => $order->id,
+            'payment_number'   => $this->generatePaymentNumber(),
+            'status'           => 'pending',
+            'amount'           => $order->total,
+            'expired_at'       => now()->addHours(24),
+        ]);
+
+        // Siapkan parameter untuk dikirim ke Midtrans
+        $params = [
+            'transaction_details' => [
+                // order_id di Midtrans = payment_number kita
+                // bukan service_order id, supaya tiap attempt punya ID unik
+                'order_id'     => $payment->payment_number,
+                'gross_amount' => (int) $order->total,
+            ],
+            'item_details' => $order->items->map(fn($item) => [
+                'id'       => (string) $item->lab_service_id,
+                'price'    => (int) $item->price,
+                'quantity' => $item->quantity,
+                'name'     => $item->service_name,
+            ])->toArray(),
+            'customer_details' => [
+                'first_name' => $order->user->name,
+                'email'      => $order->user->email,
+                'phone'      => $order->user->phone ?? '-',
+            ],
+            // URL yang dibuka Midtrans setelah transaksi selesai
+            'callbacks' => [
+                'finish' => route('orders.show', $order->id),
+            ],
+        ];
+
+        // Minta snap token ke Midtrans
+        $snapToken = Snap::getSnapToken($params);
+
+        // Simpan snap_token ke database
+        $payment->update(['snap_token' => $snapToken]);
+
+        return $payment;
+    }
+
+    /**
+     * Handle notifikasi webhook dari Midtrans.
+     * Dipanggil dari endpoint POST /webhook/midtrans.
+     */
+    public function handleWebhook(array $rawData): void
+    {
+        // Verifikasi signature — keamanan penting!
+        $this->verifySignature($rawData);
+
+        $notification = new Notification();
+
+        $paymentNumber     = $notification->order_id;
+        $transactionStatus = $notification->transaction_status;
+        $fraudStatus       = $notification->fraud_status ?? null;
+
+        $payment = Payment::where('payment_number', $paymentNumber)->firstOrFail();
+
+        // Tentukan status payment kita berdasarkan status dari Midtrans
+        $newStatus = match (true) {
+            $transactionStatus === 'capture' && $fraudStatus === 'accept' => 'paid',
+            $transactionStatus === 'settlement'                           => 'paid',
+            $transactionStatus === 'pending'                              => 'pending',
+            in_array($transactionStatus, ['deny', 'cancel', 'failure'])  => 'failed',
+            $transactionStatus === 'expire'                               => 'expired',
+            $transactionStatus === 'refund'                               => 'refunded',
+            default                                                       => $payment->status,
+        };
+
+        $payment->update([
+            'status'            => $newStatus,
+            'transaction_id'    => $notification->transaction_id,
+            'payment_type'      => $notification->payment_type,
+            'midtrans_response' => $rawData,
+            'paid_at'           => $newStatus === 'paid' ? now() : null,
+        ]);
+
+        // Kalau sudah bayar, update status order juga
+        if ($newStatus === 'paid') {
+    $serviceOrder = $payment->serviceOrder;
+    $serviceOrder->update(['status' => 'paid']);
+
+    // ── TAMBAHAN: Cek apakah ada item jasa foto, lalu buat JasaOrder ──
+    $hasJasaFoto = $serviceOrder->items()
+        ->whereHas('labService', fn($q) => $q->where('type', 'jasa'))
+        ->exists();
+
+    if ($hasJasaFoto) {
+        app(\App\Services\JasaOrderService::class)
+            ->createFromServiceOrder($serviceOrder);
+    }
+}
+    }
+
+    /**
+     * Verifikasi bahwa request webhook benar-benar dari Midtrans.
+     * Tanpa ini, siapapun bisa kirim request palsu ke endpoint webhook.
+     */
+    private function verifySignature(array $data): void
+    {
+        $signatureKey = hash('sha512',
+            ($data['order_id'] ?? '') .
+            ($data['status_code'] ?? '') .
+            ($data['gross_amount'] ?? '') .
+            config('services.midtrans.server_key')
+        );
+
+        if ($signatureKey !== ($data['signature_key'] ?? '')) {
+            throw new \Exception('Invalid Midtrans signature.');
+        }
+    }
+
+    private function generatePaymentNumber(): string
+    {
+        return 'PAY-' . date('Ymd') . '-' . strtoupper(Str::random(6));
+    }
+}
+
+
+=== FILE: app/Services/LabService.php ===
+<?php
+// app/Services/LabService.php
+
+namespace App\Services;
+
+use App\Models\Lab;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+class LabService
+{
+    /**
+     * Ambil semua lab dengan filter & pagination.
+     * Kenapa di service? Kalau nanti ada filter tambahan
+     * (by faculty, by status, dll), cukup ubah di sini.
+     */
+    public function getPaginated(array $filters = []): LengthAwarePaginator
+    {
+        return Lab::query()
+            ->when(
+                $filters['search'] ?? null,
+                fn ($q, $search) => $q->where('name', 'like', "%{$search}%")
+                                      ->orWhere('code', 'like', "%{$search}%")
+            )
+            ->when(
+                isset($filters['is_active']),
+                fn ($q) => $q->where('is_active', $filters['is_active'])
+            )
+            ->latest()
+            ->paginate(10)
+            ->withQueryString(); // pertahankan query string saat pindah halaman
+    }
+
+    /**
+     * Buat lab baru + handle upload logo.
+     */
+    public function create(array $data): Lab
+    {
+        // 1. Cek apakah ada file 'image' dan pastikan itu benar-benar file
+        if (isset($data['image']) && $data['image'] instanceof UploadedFile) {
+            // 2. Upload fisiknya, lalu ubah wujud $data['image'] menjadi teks path (misal: 'labs/images/123.png')
+            $data['image'] = $this->uploadImage($data['image']);
+        } else {
+            // 3. Pastikan jadi null kalau kosong agar tidak error
+            $data['image'] = null;
+        }
+
+        $data['slug'] = $this->generateUniqueSlug($data['name']);
+
+        // 4. Masukkan ke database
+        return Lab::create($data);
+    }
+    /**
+     * Update lab + handle ganti/hapus logo.
+     */
+    public function update(Lab $lab, array $data): Lab
+    {
+        // 👇 PERTAHANAN GANDA: Cek apakah data ada DAN bentuknya benar-benar File
+        if (isset($data['image']) && $data['image'] instanceof UploadedFile) {
+            $this->deleteImage($lab->image);
+            $data['image'] = $this->uploadImage($data['image']);
+        } else {
+            // Jika tidak ada file yang diunggah (atau ternyata isinya string),
+            // hapus 'image' dari array agar data lama di database tidak tertimpa/hilang.
+            unset($data['image']);
+        }
+
+        if (isset($data['name']) && $data['name'] !== $lab->name) {
+            $data['slug'] = $this->generateUniqueSlug($data['name'], $lab->id);
+        }
+
+        $lab->update($data);
+
+        return $lab->fresh();
+    }
+
+    /**
+     * Toggle status aktif/nonaktif lab.
+     */
+    public function toggleActive(Lab $lab): Lab
+    {
+        $lab->update(['is_active' => ! $lab->is_active]);
+        return $lab->fresh();
+    }
+
+    // ─── Private helpers ──────────────────────────────────────────
+
+   private function uploadImage(UploadedFile $file): string
+    {
+        // Simpan di folder labs/images (bebas, mau labs/logos juga boleh)
+        return $file->store('labs/images', 'public');
+    }
+
+    private function deleteImage(?string $path): void
+    {
+        if ($path && Storage::disk('public')->exists($path)) {
+            Storage::disk('public')->delete($path);
+        }
+    }
+
+    private function generateUniqueSlug(string $name, ?int $exceptId = null): string
+    {
+        $slug      = Str::slug($name);
+        $original  = $slug;
+        $count     = 1;
+
+        while (
+            Lab::where('slug', $slug)
+               ->when($exceptId, fn ($q) => $q->where('id', '!=', $exceptId))
+               ->exists()
+        ) {
+            $slug = "{$original}-{$count}";
+            $count++;
+        }
+
+        return $slug;
+    }
+
+    public function getForShow(Lab $lab): array
+{
+    $services = \App\Models\LabService::where('lab_id', $lab->id)
+        ->where('is_active', true)
+        ->orderBy('name')
+        ->get()
+        ->append(['image_url_formatted', 'formatted_price', 'formatted_price_per_day', 'is_external']);
+
+    $data = [
+        'lab'      => $lab,
+        'services' => $services,
+    ];
+
+    if ($lab->type === 'photography') {
+        $data['portfolio'] = $lab->portfolio()->get();
+        $data['equipment'] = $lab->equipment()->get();
+    }
+
+    return $data;
+}
+    
+}
+
+
+=== FILE: app/Services/JasaOrderService.php ===
+<?php
+
+namespace App\Services;
+
+use App\Models\JasaOrder;
+use App\Models\JasaPhoto;
+use App\Models\ServiceOrder;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+class JasaOrderService
+{
+    /**
+     * Dipanggil otomatis dari PaymentService::handleWebhook setelah status = 'paid'.
+     * Membuat JasaOrder dan generate QR token.
+     */
+    public function createFromServiceOrder(ServiceOrder $order): JasaOrder
+    {
+        // Ambil item pertama — asumsi 1 order = 1 sesi foto
+        $item    = $order->items()->with('labService')->first();
+        $service = $item?->labService;
+
+        // select_limit bisa diambil dari session_count di LabService
+        // atau hardcode per paket — sesuaikan dengan kebutuhan bisnismu
+        $selectLimit = $service?->session_count ?? 10;
+
+        return DB::transaction(function () use ($order, $selectLimit) {
+            $jasa = JasaOrder::create([
+                'service_order_id' => $order->id,
+                'user_id'          => $order->user_id,
+                'lab_id'           => $order->lab_id,
+                'order_code'       => $this->generateOrderCode(),
+                'status'           => 'paid',
+                'total_snaps'      => 0,   // diisi setelah sesi
+                'select_limit'     => $selectLimit,
+                'files_delete_at'  => null, // diisi setelah completed
+            ]);
+
+            $jasa->generateQrToken();
+
+            return $jasa;
+        });
+    }
+
+    /**
+     * Admin scan QR code → check-in user.
+     */
+    public function checkIn(string $qrToken): JasaOrder
+    {
+        $order = JasaOrder::where('qr_token', $qrToken)
+            ->where('status', 'paid')
+            ->firstOrFail();
+
+        $order->update([
+            'status'        => 'checked_in',
+            'checked_in_at' => now(),
+        ]);
+
+        return $order->fresh();
+    }
+
+    /**
+     * Admin mulai sesi foto.
+     */
+    public function startShooting(JasaOrder $order): void
+    {
+        abort_if($order->status !== 'checked_in', 422, 'User belum check-in.');
+
+        $order->update([
+            'status'      => 'shooting',
+            'shooting_at' => now(),
+        ]);
+    }
+
+    /**
+     * Fotografer bulk upload foto mentah.
+     * $files = array of UploadedFile
+     */
+    public function uploadRawPhotos(JasaOrder $order, array $files): void
+    {
+        abort_if(!in_array($order->status, ['shooting', 'uploading']), 422, 'Status tidak sesuai untuk upload.');
+
+        DB::transaction(function () use ($order, $files) {
+            $sortStart = $order->photos()->max('sort_order') ?? 0;
+
+            foreach ($files as $i => $file) {
+                // Simpan di folder jasa/{order_code}/raw/
+                $path = $file->store("jasa/{$order->order_code}/raw", 'public');
+
+                JasaPhoto::create([
+                    'jasa_order_id' => $order->id,
+                    'file_path'     => $path,
+                    'status'        => 'raw',
+                    'sort_order'    => $sortStart + $i + 1,
+                ]);
+            }
+
+            // Update total_snaps dan ubah status ke 'selecting'
+            $order->update([
+                'status'      => 'selecting',
+                'total_snaps' => $order->photos()->count(),
+            ]);
+        });
+    }
+
+    /**
+     * User toggle pilih/batal pilih foto.
+     */
+    public function toggleSelectPhoto(JasaOrder $order, JasaPhoto $photo): array
+    {
+        abort_if($photo->jasa_order_id !== $order->id, 404);
+        abort_if($order->status !== 'selecting', 422, 'Belum masuk fase seleksi.');
+
+        if ($photo->is_selected) {
+            // Batalkan pilihan
+            $photo->update([
+                'is_selected' => false,
+                'status'      => 'raw',
+            ]);
+        } else {
+            // Pilih — cek kuota dulu
+            abort_if(!$order->canSelectMore(), 422,
+                "Kuota pilih foto sudah penuh ({$order->select_limit} foto)."
+            );
+
+            $photo->update([
+                'is_selected' => true,
+                'status'      => 'selected',
+            ]);
+        }
+
+        return [
+            'is_selected'    => $photo->fresh()->is_selected,
+            'selected_count' => $order->selectedCount(),
+            'select_limit'   => $order->select_limit,
+        ];
+    }
+
+    /**
+     * User tambah komentar/instruksi revisi ke foto.
+     */
+    public function addComment(JasaPhoto $photo, int $userId, string $text): void
+    {
+        abort_if(!$photo->is_selected, 422, 'Hanya foto yang dipilih yang bisa dikomentari.');
+
+        $photo->comments()->create([
+            'user_id'      => $userId,
+            'comment_text' => $text,
+        ]);
+    }
+
+    /**
+     * User selesai seleksi → kirim ke editor.
+     */
+    public function submitSelection(JasaOrder $order): void
+    {
+        abort_if($order->status !== 'selecting', 422, 'Belum fase seleksi.');
+        abort_if($order->selectedCount() === 0, 422, 'Pilih minimal 1 foto dulu.');
+
+        $order->update(['status' => 'editing']);
+    }
+
+    /**
+     * Editor upload foto final hasil editing.
+     */
+    public function uploadFinalPhoto(JasaPhoto $photo, UploadedFile $file): void
+    {
+        // Hapus file final lama kalau ada
+        if ($photo->final_path) {
+            Storage::disk('public')->delete($photo->final_path);
+        }
+
+        $order = $photo->order;
+        $path  = $file->store("jasa/{$order->order_code}/final", 'public');
+
+        $photo->update([
+            'final_path' => $path,
+            'status'     => 'final',
+        ]);
+
+        // Kalau semua foto yang dipilih sudah ada final-nya → complete
+        $allDone = $order->selectedPhotos()
+            ->where('status', '!=', 'final')
+            ->doesntExist();
+
+        if ($allDone) {
+            $this->complete($order);
+        }
+    }
+
+    /**
+     * Tandai order selesai dan set jadwal hapus file.
+     */
+    public function complete(JasaOrder $order): void
+    {
+        $order->update([
+            'status'          => 'completed',
+            'completed_at'    => now(),
+            'files_delete_at' => now()->addDays(7),
+        ]);
+    }
+
+    /**
+     * Hapus semua file foto milik order ini dari storage.
+     * Dipanggil oleh cron job.
+     */
+    public function deleteFiles(JasaOrder $order): void
+    {
+        // Hapus seluruh folder order sekaligus
+        Storage::disk('public')->deleteDirectory("jasa/{$order->order_code}");
+
+        // Null-kan semua path di database
+        $order->photos()->update([
+            'file_path'      => null,
+            'thumbnail_path' => null,
+            'final_path'     => null,
+        ]);
+    }
+
+    // ── Private helpers ────────────────────────────────────────────────────────
+
+    private function generateOrderCode(): string
+    {
+        do {
+            $code = 'JO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
+        } while (JasaOrder::where('order_code', $code)->exists());
+
+        return $code;
+    }
+}
+
+=== FILE: app/Services/AuthService.php ===
+<?php
+// app/Services/AuthService.php
+
+namespace App\Services;
+
+use App\Models\User;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
+
+class AuthService
+{
+    /**
+     * Attempt login dan return user jika berhasil.
+     * Kenapa di service? Agar controller tidak tahu soal
+     * detail validasi credential — controller hanya tahu
+     * "berhasil" atau "gagal".
+     */
+    public function login(array $credentials, bool $remember = false): User
+    {
+        if (! Auth::attempt($credentials, $remember)) {
+            throw ValidationException::withMessages([
+                'email' => 'Email atau password salah',
+            ]);
+        }
+
+        $user = Auth::user();
+
+        if (! $user->is_active) {
+            Auth::logout();
+            throw ValidationException::withMessages([
+                'email' => 'Akun Anda tidak aktif. Hubungi administrator.',
+            ]);
+        }
+
+        return $user;
+    }
+
+    /**
+     * Register user baru dengan role default 'user'.
+     */
+    public function register(array $data): User
+    {
+        return User::create([
+            'name'     => $data['name'],
+            'email'    => $data['email'],
+            'password' => Hash::make($data['password']),
+            'role'     => 'user', // default selalu user, tidak bisa dimanipulasi
+        ]);
+    }
+
+    /**
+     * Tentukan ke mana user diarahkan setelah login.
+     * Kenapa di service? Logika redirect bisa makin kompleks
+     * (misal: cek apakah punya lab, belum verifikasi email, dll).
+     */
+    public function redirectAfterLogin(User $user): string
+    {
+        if ($user->isLabAdmin()) {
+    $firstLab = $user->adminLabs()->first();
+    if ($firstLab) {
+        session(['current_lab_id' => $firstLab->id]);
+    }
+}
+        return match (true) {
+    $user->hasRole('super_admin') => route('super-admin.dashboard'),
+    default => route('dashboard'),
+};
+    }
+
+
+}
+
+
+=== FILE: app/Services/ServiceOrderService.php ===
+<?php
+
+namespace App\Services;
+
+use App\Models\Lab;
+use App\Models\LabService;
+use App\Models\ServiceOrder;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class ServiceOrderService
+{
+    /**
+     * Ambil daftar layanan aktif milik sebuah lab (untuk halaman browse user).
+     *
+     * BUG FIX: Sebelumnya paginator dikembalikan tanpa memanggil ->append(),
+     * sehingga accessor `image_url_formatted`, `formatted_price`, dll. tidak
+     * ikut dalam response JSON. Akibatnya Vue selalu mendapat null untuk gambar.
+     *
+     * Solusi: iterasi collection hasil paginator dan panggil ->append() pada
+     * setiap model sebelum dikembalikan.
+     */
+    public function getLabServices(Lab $lab, array $filters = [])
+    {
+        $paginator = LabService::where('lab_id', $lab->id)
+            ->active()
+            ->when(
+                $filters['search'] ?? null,
+                fn($q, $s) => $q->where('name', 'like', "%{$s}%")
+                                ->orWhere('description', 'like', "%{$s}%")
+            )
+            ->when(
+                $filters['type'] ?? null,
+                fn($q, $t) => $q->where('type', $t)
+            )
+            ->paginate(12)
+            ->withQueryString();
+
+        // FIX: append semua accessor yang dibutuhkan Vue ke setiap item
+        $paginator->getCollection()->transform(function (LabService $service) {
+            return $service->append([
+                'image_url_formatted',
+                'is_external',
+                'formatted_price',
+                'formatted_price_per_day',
+            ]);
+        });
+
+        return $paginator;
+    }
+
+    /**
+     * Buat order baru dari keranjang user.
+     */
+    public function createOrder(Lab $lab, User $user, array $data): ServiceOrder
+    {
+        return DB::transaction(function () use ($lab, $user, $data) {
+            $serviceIds = collect($data['items'])->pluck('lab_service_id');
+
+            $services = LabService::whereIn('id', $serviceIds)
+                ->where('lab_id', $lab->id)
+                ->active()
+                ->get()
+                ->keyBy('id');
+
+            if ($services->count() !== $serviceIds->unique()->count()) {
+                throw new \Exception('Beberapa layanan tidak tersedia.');
+            }
+
+            $orderItems = [];
+            $subtotal   = 0;
+
+            foreach ($data['items'] as $item) {
+                $service  = $services[$item['lab_service_id']];
+                $quantity = (int) ($item['quantity'] ?? 1);
+
+                if ($service->type === 'sewa') {
+                    $days = (int) ($item['days'] ?? 1);
+
+                    if (! $service->price_per_day) {
+                        throw new \Exception("Layanan \"{$service->name}\" belum memiliki harga per hari.");
+                    }
+
+                    $unitPrice    = (float) $service->price_per_day;
+                    $itemSubtotal = $unitPrice * $days * $quantity;
+
+                    $orderItems[] = [
+                        'lab_service_id' => $service->id,
+                        'service_name'   => $service->name,
+                        'price'          => $unitPrice,
+                        'unit'           => 'hari',
+                        'quantity'       => $days * $quantity,
+                        'subtotal'       => $itemSubtotal,
+                    ];
+                } else {
+                    $unitPrice    = (float) ($service->price ?? 0);
+                    $itemSubtotal = $unitPrice * $quantity;
+
+                    $orderItems[] = [
+                        'lab_service_id' => $service->id,
+                        'service_name'   => $service->name,
+                        'price'          => $unitPrice,
+                        'unit'           => 'layanan',
+                        'quantity'       => $quantity,
+                        'subtotal'       => $itemSubtotal,
+                    ];
+                }
+
+                $subtotal += $itemSubtotal;
+            }
+
+            $order = ServiceOrder::create([
+                'order_number'    => $this->generateOrderNumber(),
+                'lab_id'          => $lab->id,
+                'user_id'         => $user->id,
+                'status'          => 'pending',
+                'notes'           => $data['notes'] ?? null,
+                'subtotal'        => $subtotal,
+                'discount'        => 0,
+                'total'           => $subtotal,
+                'pickup_deadline' => now()->addHours(24),
+            ]);
+
+            $order->items()->createMany($orderItems);
+
+            return $order->load('items', 'lab');
+        });
+    }
+
+    /**
+     * Update status order oleh lab admin.
+     */
+    public function updateStatus(
+        ServiceOrder $order,
+        string $status,
+        ?string $labNotes = null
+    ): ServiceOrder {
+        $data = ['status' => $status];
+
+        if ($labNotes !== null) {
+            $data['lab_notes'] = $labNotes;
+        }
+        if ($status === 'completed') {
+            $data['completed_at'] = now();
+        }
+
+        $order->update($data);
+
+        return $order->fresh();
+    }
+
+    /**
+     * Batalkan order — hanya bisa kalau masih pending/paid.
+     */
+    public function cancelOrder(ServiceOrder $order): ServiceOrder
+    {
+        if (! $order->isCancellable()) {
+            throw new \Exception('Order tidak dapat dibatalkan pada status saat ini.');
+        }
+
+        return $this->updateStatus($order, 'cancelled');
+    }
+
+    private function generateOrderNumber(): string
+    {
+        return 'SO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
+    }
+}
+
+=== FILE: app/Services/BookingService.php ===
+<?php
+// app/Services/BookingService.php
+
+namespace App\Services;
+
+use App\Models\Booking;
+use App\Models\Lab;
+use App\Models\User;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
+
+class BookingService
+{
+    // Cek apakah slot waktu tersedia
+    public function isSlotAvailable(Lab $lab, string $date, string $startTime, string $endTime, ?int $excludeBookingId = null): bool
+    {
+        $query = Booking::where('lab_id', $lab->id)
+            ->where('date', $date)
+            ->where('status', '!=', 'rejected')
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) use ($startTime, $endTime) {
+                $q->whereBetween('start_time', [$startTime, $endTime])
+                  ->orWhereBetween('end_time', [$startTime, $endTime])
+                  ->orWhere(function ($q2) use ($startTime, $endTime) {
+                      $q2->where('start_time', '<=', $startTime)
+                         ->where('end_time', '>=', $endTime);
+                  });
+            });
+
+        if ($excludeBookingId) {
+            $query->where('id', '!=', $excludeBookingId);
+        }
+
+        return $query->count() === 0;
+    }
+
+    // Ambil slot yang sudah terisi di tanggal tertentu
+    public function getBookedSlots(Lab $lab, string $date): array
+    {
+        return Booking::where('lab_id', $lab->id)
+            ->where('date', $date)
+            ->whereNotIn('status', ['rejected', 'cancelled'])
+            ->get(['start_time', 'end_time', 'status'])
+            ->toArray();
+    }
+
+    // Generate kode booking unik
+    public function generateCode(): string
+    {
+        $date   = now()->format('Ymd');
+        $latest = Booking::whereDate('created_at', today())
+            ->orderBy('id', 'desc')
+            ->first();
+
+        $sequence = $latest ? (intval(substr($latest->code, -4)) + 1) : 1;
+
+        return 'BK-' . $date . '-' . str_pad($sequence, 4, '0', STR_PAD_LEFT);
+    }
+
+    // Buat booking baru
+    public function create(Lab $lab, User $user, array $data): Booking
+    {
+        return DB::transaction(function () use ($lab, $user, $data) {
+            $booking = Booking::create([
+                'code'       => $this->generateCode(),
+                'lab_id'     => $lab->id,
+                'user_id'    => $user->id,
+                'date'       => $data['date'],
+                'start_time' => $data['start_time'],
+                'end_time'   => $data['end_time'],
+                'type'       => $data['type'],
+                'status'     => 'pending',
+                'purpose'    => $data['purpose'],
+                'notes'      => $data['notes'] ?? null,
+                'total_price' => $data['total_price'] ?? 0,
+            ]);
+
+            // Simpan item booking
+            // Room selalu ada
+            $booking->items()->create([
+                'type'     => 'room',
+                'quantity' => 1,
+                'price'    => $data['room_price'] ?? 0,
+            ]);
+
+            // Alat tambahan (opsional)
+            if (!empty($data['items'])) {
+                foreach ($data['items'] as $item) {
+                    $booking->items()->create([
+                        'type'        => 'item',
+                        'lab_item_id' => $item['lab_item_id'],
+                        'quantity'    => $item['quantity'] ?? 1,
+                        'price'       => $item['price'] ?? 0,
+                    ]);
+                }
+            }
+
+            return $booking;
+        });
+    }
+
+    // Approve booking
+    public function approve(Booking $booking, User $reviewer): void
+    {
+        $booking->update([
+            'status'      => 'approved',
+            'reviewed_by' => $reviewer->id,
+            'reviewed_at' => now(),
+        ]);
+    }
+
+    // Reject booking
+    public function reject(Booking $booking, User $reviewer, string $reason): void
+    {
+        $booking->update([
+            'status'        => 'rejected',
+            'reviewed_by'   => $reviewer->id,
+            'reviewed_at'   => now(),
+            'reject_reason' => $reason,
+        ]);
+    }
+
+    // Cancel booking (oleh user)
+    public function cancel(Booking $booking): void
+    {
+        $booking->update(['status' => 'cancelled']);
+    }
+
+    // List booking milik user
+    public function getPaginatedByUser(User $user, array $filters = [])
+    {
+        $query = Booking::with(['lab', 'items.labItem'])
+            ->where('user_id', $user->id)
+            ->latest();
+
+        if (!empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+
+        return $query->paginate(10)->withQueryString();
+    }
+
+    // List booking untuk lab admin
+    public function getPaginatedByLab(Lab $lab, array $filters = [])
+    {
+        $query = Booking::with(['user', 'items.labItem'])
+            ->where('lab_id', $lab->id)
+            ->latest();
+
+        if (!empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+
+        if (!empty($filters['date'])) {
+            $query->where('date', $filters['date']);
+        }
+
+        if (!empty($filters['type'])) {
+            $query->where('type', $filters['type']);
+        }
+
+        return $query->paginate(10)->withQueryString();
+    }
+}
+
+
+=== FILE: app/Console/Commands/CleanupJasaFiles.php ===
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\JasaOrder;
+use App\Services\JasaOrderService;
+use Illuminate\Console\Command;
+
+class CleanupJasaFiles extends Command
+{
+    protected $signature   = 'jasa:cleanup-files';
+    protected $description = 'Hapus file foto jasa yang sudah melewati batas retensi 7 hari';
+
+    public function handle(JasaOrderService $service): void
+    {
+        $orders = JasaOrder::query()
+            ->where('status', 'completed')
+            ->whereNotNull('files_delete_at')
+            ->where('files_delete_at', '<', now())
+            ->whereHas('photos', fn($q) => $q->whereNotNull('file_path'))
+            ->get();
+
+        if ($orders->isEmpty()) {
+            $this->info('Tidak ada file yang perlu dihapus.');
+            return;
+        }
+
+        foreach ($orders as $order) {
+            $service->deleteFiles($order);
+            $this->info("File order {$order->order_code} berhasil dihapus.");
+        }
+
+        $this->info("Total: {$orders->count()} order dibersihkan.");
+    }
+}
+
+=== FILE: app/Console/Commands/CancelExpiredOrders.php ===
+<?php
+
+
+
+namespace App\Console\Commands;
+
+use App\Models\ServiceOrder;
+use Illuminate\Console\Command;
+
+class CancelExpiredOrders extends Command
+{
+    protected $signature   = 'orders:cancel-expired';
+    protected $description = 'Batalkan otomatis order pending yang melewati tenggat pengambilan';
+
+    public function handle(): void
+    {
+        $cancelled = ServiceOrder::query()
+            ->where('status', 'pending')
+            ->whereNotNull('pickup_deadline')
+            ->where('pickup_deadline', '<', now())
+            ->update([
+                'status'    => 'cancelled',
+                'lab_notes' => 'Dibatalkan otomatis karena melewati tenggat pengambilan.',
+            ]);
+
+        $this->info("$cancelled order dibatalkan otomatis.");
+    }
+}
+
+=== FILE: resources/views/app.blade.php ===
+<!DOCTYPE html>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="{{ asset('logo-web.svg') }}">
+    @routes
+    @viteReactRefresh
+    @vite('resources/js/app.js')
+    @inertiaHead
+</head>
+<body>
+    @inertia
+</body>
+</html>
+
+
+=== FILE: routes/web.php ===
+<?php
+
+use App\Http\Controllers\HomeController;
+use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\SuperAdmin\DashboardController as SuperAdminDashboard;
+use App\Http\Controllers\SuperAdmin\UserController as SuperAdminUserController;
+use App\Http\Controllers\SuperAdmin\LabController;
+use App\Http\Controllers\LabAdmin\UserController as LabAdminUserController;
+use App\Http\Controllers\User\BookingController as UserBookingController;
+use App\Http\Controllers\LabAdmin\BookingController as LabAdminBookingController;
+use App\Http\Controllers\LabAdmin\RfidController;
+use App\Http\Controllers\User\ServiceOrderController;
+use App\Http\Controllers\User\PaymentController;
+use App\Http\Controllers\LabAdmin\LabServiceController;
+use App\Http\Controllers\LabAdmin\OrderController as LabAdminOrderController;
+use App\Http\Controllers\LabAdmin\LabPortfolioController;
+use App\Http\Controllers\Auth\PasswordResetController;
+use App\Http\Controllers\Auth\RfidLoginController;
+use App\Http\Controllers\LabAdmin\JasaOrderController;
+use Illuminate\Support\Facades\Route;
+
+// =========================================================================
+// WEBHOOK MIDTRANS — di luar semua middleware (no auth, no CSRF)
+// CSRF dikecualikan via bootstrap/app.php
+// =========================================================================
+// Webhook Midtrans — terima GET untuk test notification + POST untuk notifikasi asli
+Route::match(['GET', 'POST'], '/webhook/midtrans', [PaymentController::class, 'webhook'])
+     ->name('webhook.midtrans');
+
+// =========================================================================
+// GUEST ONLY — Landing Page
+
+Route::get('/', [HomeController::class, 'index'])->name('home');
+// =========================================================================
+// GUEST ONLY — halaman login & register
+// =========================================================================
+Route::middleware('guest')->group(function () {
+
+    Route::get('/login',    [AuthController::class, 'showLogin'])   ->name('login');
+    Route::post('/login',   [AuthController::class, 'login'])       ->name('login.store');
+    Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
+    Route::post('/register',[AuthController::class, 'register'])    ->name('register.store');
+    Route::post('/auth/rfid', [RfidLoginController::class, 'login'])->name('rfid.login');
+
+     // ── Password Reset ────────────────────────────────────────────────────
+    Route::get('/forgot-password',         [PasswordResetController::class, 'showLinkRequestForm'])
+         ->name('password.request');
+    Route::post('/forgot-password',        [PasswordResetController::class, 'sendResetLink'])
+         ->name('password.email');
+    Route::get('/reset-password/{token}',  [PasswordResetController::class, 'showResetForm'])
+         ->name('password.reset');
+    Route::post('/reset-password',         [PasswordResetController::class, 'resetPassword'])
+         ->name('password.update');
+});
+
+
+
+// =========================================================================
+// AUTH REQUIRED — semua role
+// =========================================================================
+
+
+Route::middleware('auth')->group(function () {
+    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // Dashboard umum (user & lab_admin)
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+    Route::get('/jasa-foto', [JasaOrderController::class, 'index'])->name('jasa-foto.index');
+    Route::get('/jasa-foto/{id}', [JasaOrderController::class, 'show'])->name('jasa-foto.show');
+    
+});
+
+// =========================================================================
+// SUPER ADMIN
+// =========================================================================
+Route::middleware(['auth', 'role:super_admin'])
+     ->prefix('super-admin')
+     ->name('super-admin.')
+     ->group(function () {
+
+    Route::get('/dashboard', [SuperAdminDashboard::class, 'index'])->name('dashboard');
+
+    // CRUD Lab
+   Route::resource('labs', LabController::class)->except(['destroy']);
+    Route::patch('labs/{lab}/toggle-active', [LabController::class, 'toggleActive'])
+         ->name('labs.toggle-active');
+
+    // Manajemen User global
+    Route::get('users', [SuperAdminUserController::class, 'index'])->name('users.index');
+    Route::patch('users/{user}/toggle-active', [SuperAdminUserController::class, 'toggleActive'])->name('users.toggle-active');
+    Route::patch('users/{user}/role', [SuperAdminUserController::class, 'updateRole'])->name('users.update-role');
+    Route::delete('users/{user}', [SuperAdminUserController::class, 'destroy'])
+     ->name('users.destroy');
+});
+
+
+
+// =========================================================================
+// LAB ADMIN — kelola anggota, booking, layanan, order
+// =========================================================================
+Route::middleware(['auth', 'role:lab_admin,super_admin'])
+     ->prefix('lab-admin/{lab}')
+     ->name('lab-admin.')
+     ->group(function () {
+
+    // ── Manajemen User Lab ────────────────────────────────────────────────
+    Route::get('/users',                        [LabAdminUserController::class, 'index'])
+         ->name('users.index');
+    Route::get('/users/invite',                 [LabAdminUserController::class, 'create'])
+         ->name('users.create');
+    Route::post('/users',                       [LabAdminUserController::class, 'store'])
+         ->name('users.store');
+    Route::patch('/users/{user}/role',          [LabAdminUserController::class, 'updateRole'])
+         ->name('users.update-role');
+    Route::patch('/users/{user}/toggle-active', [LabAdminUserController::class, 'toggleActive'])
+         ->name('users.toggle-active');
+    Route::delete('/users/{user}',              [LabAdminUserController::class, 'destroy'])
+         ->name('users.destroy');
+
+    // ── Booking ───────────────────────────────────────────────────────────
+    Route::get('/bookings',                     [LabAdminBookingController::class, 'index'])
+         ->name('bookings.index');
+    Route::get('/bookings/{booking}',           [LabAdminBookingController::class, 'show'])
+         ->name('bookings.show');
+    Route::patch('/bookings/{booking}/approve', [LabAdminBookingController::class, 'approve'])
+         ->name('bookings.approve');
+    Route::patch('/bookings/{booking}/reject',  [LabAdminBookingController::class, 'reject'])
+         ->name('bookings.reject');
+    Route::patch('/bookings/{booking}/status',  [LabAdminBookingController::class, 'updateStatus'])->name('bookings.update-status');
+
+    // ── Layanan Lab (LabService) ────────────────────────────────────────
+
+    Route::get('/services',                     [LabServiceController::class, 'index'])
+         ->name('services.index');
+    Route::get('/services/create',              [LabServiceController::class, 'create'])
+         ->name('services.create');
+    Route::post('/services',                    [LabServiceController::class, 'store'])
+         ->name('services.store');
+    Route::get('/services/{service}/edit',      [LabServiceController::class, 'edit'])
+         ->name('services.edit');
+    Route::put('/services/{service}',           [LabServiceController::class, 'update'])
+         ->name('services.update');
+    Route::patch('/services/{service}/toggle-active', [LabServiceController::class, 'toggleActive'])
+         ->name('services.toggle-active');
+
+   
+    // ── Order Masuk ke Lab ────────────────────────────────────────────────
+    Route::get('/rfid/scan', [RfidController::class, 'index'])
+         ->name('rfid.scan');
+    Route::post('/rfid/process', [RfidController::class, 'processScan'])
+         ->name('rfid.process');
+    Route::get('/orders',                       [LabAdminOrderController::class, 'index'])
+         ->name('orders.index');
+    Route::get('/orders/{order}',               [LabAdminOrderController::class, 'show'])
+         ->name('orders.show');
+    Route::patch('/orders/{order}/status',      [LabAdminOrderController::class, 'updateStatus'])
+         ->name('orders.update-status');
+});
+
+    Route::resource('lab-admin/{lab}/portfolios', LabPortfolioController::class)
+    ->names('lab-admin.portfolios')
+    ->except(['show']);
+
+
+
+// =========================================================================
+// USER — booking & service order (semua role bisa akses)
+// =========================================================================
+Route::middleware(['auth', 'role:user,lab_admin,super_admin'])->group(function () {
+
+    // ── Booking Lab ───────────────────────────────────────────────────────
+    Route::get('/booking',                          [UserBookingController::class, 'index'])->name('bookings.index');
+    Route::get('/labs/{lab}',                       [UserBookingController::class, 'show'])->name('labs.show');
+    Route::get('/booking/{lab}/create',             [UserBookingController::class, 'create'])->name('bookings.create');
+    Route::post('/booking/{lab}',                   [UserBookingController::class, 'store'])->name('bookings.store');
+    Route::get('/my-bookings',                      [UserBookingController::class, 'my'])->name('bookings.my');
+    Route::patch('/booking/{lab}/{booking}/cancel', [UserBookingController::class, 'cancel'])->name('bookings.cancel');
+
+     Route::get('/cart', [ServiceOrderController::class, 'cart'])->name('cart.index');
+     Route::post('/cart/checkout', [ServiceOrderController::class, 'checkoutCart'])->name('cart.checkout');
+
+
+    // ── Browse & Order Layanan ────────────────────────────────────────────
+    Route::get('/labs/{lab}/services',              [ServiceOrderController::class, 'browseServices'])->name('labs.services.index');
+    Route::get('/labs/{lab}/services/{service}',    [ServiceOrderController::class, 'showService'])->name('labs.services.show');
+    Route::post('/labs/{lab}/orders',               [ServiceOrderController::class, 'store'])->name('labs.orders.store');
+
+    Route::get('/cart', [ServiceOrderController::class, 'cart'])->name('cart.index');
+    Route::post('/cart/add', [ServiceOrderController::class, 'addToCart'])->name('cart.add');
+    Route::delete('/cart/{serviceId}', [ServiceOrderController::class, 'removeFromCart'])->name('cart.remove');
+    Route::patch('/cart/{serviceId}', [ServiceOrderController::class, 'updateCart'])->name('cart.update');
+
+    // ── Kelola Order Sendiri ──────────────────────────────────────────────
+    Route::get('/orders/my',                        [ServiceOrderController::class, 'myOrders'])->name('orders.my');
+
+    // Halaman Show (Review ala Shopee)
+    Route::get('/orders/{order}',                   [ServiceOrderController::class, 'show'])->name('orders.show');
+
+    // Proses Pembayaran (Update hari & Redirect ke Checkout)
+    Route::post('/orders/{order}/pay',              [ServiceOrderController::class, 'pay'])->name('orders.pay');
+
+    // Halaman Checkout Midtrans
+    Route::get('/orders/{order}/checkout',          [ServiceOrderController::class, 'checkout'])->name('orders.checkout');
+
+    // Batalkan
+    Route::post('/orders/{order}/cancel',           [ServiceOrderController::class, 'cancel'])->name('orders.cancel');
+});
+
+
+
+=== FILE: routes/console.php ===
+<?php
+
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
+
+Artisan::command('inspire', function () {
+    $this->comment('Inspirational quote');
+})->purpose('Display an inspirational quote');
+
+// Auto cancel expired orders setiap 5 menit
+Schedule::command('orders:cancel-expired')->everyFiveMinutes();
+Schedule::command('jasa:cleanup-files')->dailyAt('02:00');
+
+=== FILE: routes/api.php ===
+<?php
+
+use Illuminate\Support\Facades\Route;
+
+Route::get('/ping', function () {
+    return response()->json([
+        'message' => 'API is working 🚀'
+    ]);
+});
